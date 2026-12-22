@@ -3,8 +3,8 @@
 A customer view of a home battery, inverter and solar system: more detail than the manufacturer's app,
 running on Kubernetes and delivered through GitOps.
 
-**Status: phase 3 of 7.** A simulated house reports to the API, its history is kept in a database, and the
-page shows live power with totals up to a year. Real hardware, login and remote control come next.
+**Status: phase 4 of 7.** Houses report to the API, their history is kept in a database, and the page shows
+live power with totals up to a year. Owners sign in to see their own house. Remote control comes later.
 
 ## How it fits together
 
@@ -40,6 +40,7 @@ flowchart LR
 - [Deploy by digest, through a pull request](docs/adr/0003-deploy-by-digest-through-a-pull-request.md)
 - [Telemetry in VictoriaMetrics, behind the API](docs/adr/0004-victoriametrics-behind-the-api.md)
 - [The edge agent can only read Home Assistant](docs/adr/0005-edge-agent-reads-only.md)
+- [The API holds the login, in a stateless cookie](docs/adr/0006-login-in-the-api.md)
 
 ## Run the checks
 
