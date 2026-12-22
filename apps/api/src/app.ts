@@ -13,13 +13,16 @@ const EnergyQuery = z.object({ from: z.coerce.number().int().positive() });
 export interface AppOptions {
   sites: Site[];
   store: Store;
-  /** The only tenant readable until login exists (phase 4). Never taken from the request. */
-  publicTenant: string;
+  /**
+   * Tenants anyone who reaches this server may read, until login exists (phase 4). Never taken from the request.
+   * On a public address this must be the demo only.
+   */
+  publicTenants: string[];
   now?: () => number;
   logger?: boolean;
 }
 
-export function buildApp({ sites, store, publicTenant, now = Date.now, logger = false }: AppOptions) {
+export function buildApp({ sites, store, publicTenants, now = Date.now, logger = false }: AppOptions) {
   const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024 });
   const siteByKey = new Map(sites.map((s) => [s.keySha256, s]));
 
@@ -52,10 +55,9 @@ export function buildApp({ sites, store, publicTenant, now = Date.now, logger = 
   });
 
   // The one place that decides whose data a reader sees.
-  const tenantOf = (_req: FastifyRequest) => publicTenant;
+  const mayRead = (_req: FastifyRequest, site: Site) => publicTenants.includes(site.tenant);
   const readableSite = (req: FastifyRequest<{ Params: { site: string } }>) => {
-    const tenant = tenantOf(req);
-    return sites.find((s) => s.tenant === tenant && s.id === req.params.site);
+    return sites.find((s) => s.id === req.params.site && mayRead(req, s));
   };
 
   app.get('/healthz', async () => ({ ok: true }));
@@ -88,8 +90,7 @@ export function buildApp({ sites, store, publicTenant, now = Date.now, logger = 
   });
 
   app.get('/api/v1/sites', async (req): Promise<SiteSummary[]> => {
-    const tenant = tenantOf(req);
-    return sites.filter((s) => s.tenant === tenant).map(({ id, name, simulated }) => ({ id, name, simulated }));
+    return sites.filter((s) => mayRead(req, s)).map(({ id, name, simulated }) => ({ id, name, simulated }));
   });
 
   // Unknown and not-yours look the same, so ids cannot be probed.

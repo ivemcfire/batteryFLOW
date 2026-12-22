@@ -13,8 +13,10 @@ export function startOf(period: Period, now: number) {
   return d.getTime();
 }
 
-/** Share of house use that did not come from the grid, 0 to 1. Null when nothing was used. */
-export function selfPowered(kwh: Energy['kwh']) {
-  const house = kwh['solar-house'] + kwh['battery-house'] + kwh['grid-house'];
-  return house > 0 ? 1 - kwh['grid-house'] / house : null;
+/**
+ * Share of house use covered by solar, 0 to 1: solar kept at home, used directly or stored, against what the
+ * house used. Battery energy charged from the grid does not count. Null when nothing was used.
+ */
+export function solarShare(kwh: Energy['kwh']) {
+  return kwh.used > 0 ? Math.min(1, (kwh['solar-house'] + kwh['solar-battery']) / kwh.used) : null;
 }

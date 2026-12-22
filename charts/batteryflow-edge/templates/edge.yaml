@@ -1,0 +1,79 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge
+data:
+  config.json: {{ .Values.config | toJson | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge
+  labels: &labels {app.kubernetes.io/part-of: batteryflow, app.kubernetes.io/name: edge}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+      annotations:
+        checksum/config: {{ .Values.config | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: edge
+          image: {{ .Values.image.repository }}@{{ required "image.digest is required" .Values.image.digest }}
+          env:
+            - {name: API_URL, value: {{ .Values.apiUrl | quote }}}
+            - {name: CONFIG_FILE, value: /etc/batteryflow/config.json}
+            - {name: SITE_KEY_FILE, value: /run/secrets/batteryflow/site-key}
+            - {name: HA_TOKEN_FILE, value: /run/secrets/batteryflow/ha-token}
+            - {name: HISTORY_DAYS, value: {{ .Values.historyDays | quote }}}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/batteryflow, readOnly: true}
+            - {name: secret, mountPath: /run/secrets/batteryflow, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: edge}
+        - name: secret
+          secret:
+            secretName: {{ .Values.existingSecret }}
+            defaultMode: 0440
+---
+# Nothing connects in. Out: DNS and what the values name.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- with .Values.egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}

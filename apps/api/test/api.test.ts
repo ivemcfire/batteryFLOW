@@ -9,11 +9,11 @@ const MIN = 60_000;
 const site = (tenant: string, id: string, key: string): Site => ({ tenant, id, name: id, simulated: false, keySha256: hashKey(key) });
 const sample = (ts: number, soc = 50): Sample => ({ ts, soc, pvW: 1000, loadW: 400, batteryW: 600, gridW: 0, packs: [] });
 
-function setup() {
+function setup(publicTenants = ['demo']) {
   const { app, registry } = buildApp({
     sites: [site('demo', 'house', 'demo-key'), site('acme', 'factory', 'acme-key')],
     store: new MemoryStore(48 * 60 * MIN),
-    publicTenant: 'demo',
+    publicTenants,
     now: () => NOW,
   });
   const send = (key: string, samples: unknown[], forecast?: unknown[]) =>
@@ -96,6 +96,11 @@ describe('tenancy', () => {
     expect((await get('/api/v1/sites/factory/history')).statusCode).toBe(404);
     expect((await get('/api/v1/sites/factory/forecast')).statusCode).toBe(404);
     expect((await get(`/api/v1/sites/factory/energy?from=${NOW - MIN}`)).statusCode).toBe(404);
+  });
+
+  it('shows several tenants only when the server is told to', async () => {
+    const { get } = setup(['acme', 'demo']);
+    expect((await get('/api/v1/sites')).json().map((s: { id: string }) => s.id)).toEqual(['house', 'factory']);
   });
 
   it('ignores a tenant named by the client', async () => {

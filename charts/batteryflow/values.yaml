@@ -9,7 +9,11 @@ images:
 # and `demo-site-key` (the simulator's own key).
 existingSecret: batteryflow
 
-publicTenant: demo
+# Tenants readable without login. On a public address this must stay the demo only.
+publicTenants: [demo]
+
+# Namespaces in this cluster whose edge agents may report to the API directly.
+edgeNamespaces: []
 
 # Days of past the simulated house invents when the database is empty.
 demoHistoryDays: 370

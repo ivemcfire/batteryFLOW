@@ -14,7 +14,7 @@ if (!VICTORIA_URL) console.warn('VICTORIA_URL is not set: telemetry is kept in m
 const { app, registry } = buildApp({
   sites: parseSites(readFileSync(sitesFile, 'utf8')),
   store: VICTORIA_URL ? new VictoriaStore(VICTORIA_URL) : new MemoryStore(48 * 3_600_000),
-  publicTenant: process.env.PUBLIC_TENANT ?? 'demo',
+  publicTenants: (process.env.PUBLIC_TENANTS ?? 'demo').split(','),
   logger: true,
 });
 
