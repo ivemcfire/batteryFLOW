@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 // The one definition of what a site sends and what a client reads.
 // Signs: batteryW > 0 is charging, gridW > 0 is importing.
+// loadW is everything the house uses, so it already contains evW.
 
 export const Pack = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,32}$/),
@@ -22,12 +23,25 @@ export const Sample = z.object({
   loadW: z.number().min(0),
   batteryW: z.number(),
   gridW: z.number(),
+  evW: z.number().min(0).optional(), // left out by a site without a car charger
   packs: z.array(Pack).max(32),
 });
 export type Sample = z.infer<typeof Sample>;
 
+export const ForecastDay = z.object({
+  date: z.iso.date(), // in the site's own time zone
+  condition: z.enum(['sunny', 'partly-cloudy', 'cloudy', 'rain', 'snow']),
+  highC: z.number().min(-60).max(60),
+  lowC: z.number().min(-60).max(60),
+  rainMm: z.number().min(0).max(1000),
+});
+export type ForecastDay = z.infer<typeof ForecastDay>;
+
 export const MAX_BATCH = 500;
-export const IngestRequest = z.object({ samples: z.array(Sample).min(1).max(MAX_BATCH) });
+export const IngestRequest = z.object({
+  samples: z.array(Sample).min(1).max(MAX_BATCH),
+  forecast: z.array(ForecastDay).max(14).optional(), // replaces the one held before
+});
 export type IngestRequest = z.infer<typeof IngestRequest>;
 
 /** `previousTs` is the newest sample held before this request. The sender uses it to find and fill gaps. */
@@ -43,6 +57,7 @@ export interface Point {
   loadW: number;
   batteryW: number;
   gridW: number;
+  evW?: number;
 }
 
 export interface SiteSummary {

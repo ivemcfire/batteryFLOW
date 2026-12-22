@@ -1,10 +1,12 @@
-import type { Point, Sample } from '@batteryflow/contract';
+import type { ForecastDay, Point, Sample } from '@batteryflow/contract';
 
 /** What the API needs from storage. Every call names the tenant. */
 export interface Store {
   append(tenant: string, site: string, samples: Sample[]): { accepted: number; previousTs: number | null };
   latest(tenant: string, site: string): Sample | null;
   history(tenant: string, site: string, from: number, to: number, bucketMs: number): Point[];
+  setForecast(tenant: string, site: string, days: ForecastDay[]): void;
+  forecast(tenant: string, site: string): ForecastDay[];
 }
 
 interface Series {
@@ -15,6 +17,7 @@ interface Series {
 /** Holds a limited window in memory. A restart empties it, and sites refill it. */
 export class MemoryStore implements Store {
   #series = new Map<string, Series>();
+  #forecasts = new Map<string, ForecastDay[]>();
   #retentionMs: number;
 
   constructor(retentionMs: number) {
@@ -50,6 +53,14 @@ export class MemoryStore implements Store {
     return { accepted, previousTs };
   }
 
+  setForecast(tenant: string, site: string, days: ForecastDay[]) {
+    this.#forecasts.set(`${tenant}/${site}`, days);
+  }
+
+  forecast(tenant: string, site: string) {
+    return this.#forecasts.get(`${tenant}/${site}`) ?? [];
+  }
+
   latest(tenant: string, site: string) {
     return this.#series.get(`${tenant}/${site}`)?.latest ?? null;
   }
@@ -64,8 +75,12 @@ export class MemoryStore implements Store {
       else buckets.set(start, [p]);
     }
     return [...buckets].map(([ts, points]) => {
-      const mean = (f: Exclude<keyof Point, 'ts'>) => points.reduce((sum, p) => sum + p[f], 0) / points.length;
-      return { ts, soc: mean('soc'), pvW: mean('pvW'), loadW: mean('loadW'), batteryW: mean('batteryW'), gridW: mean('gridW') };
+      const mean = (f: Exclude<keyof Point, 'ts' | 'evW'>) => points.reduce((sum, p) => sum + p[f], 0) / points.length;
+      const ev = points.flatMap((p) => p.evW ?? []);
+      return {
+        ts, soc: mean('soc'), pvW: mean('pvW'), loadW: mean('loadW'), batteryW: mean('batteryW'), gridW: mean('gridW'),
+        ...(ev.length > 0 && { evW: ev.reduce((sum, w) => sum + w, 0) / ev.length }),
+      };
     });
   }
 }
