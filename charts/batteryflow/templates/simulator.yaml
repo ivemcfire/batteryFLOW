@@ -1,0 +1,31 @@
+{{- $ctx := dict "root" . "app" "simulator" "uid" 1000 }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simulator
+  labels: {{- include "bf.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "bf.labels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "bf.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "bf.podSpec" $ctx | nindent 6 }}
+      containers:
+        - name: simulator
+          image: {{ include "bf.image" $ctx }}
+          env:
+            - {name: API_URL, value: http://api}
+            - {name: SITE_KEY_FILE, value: /etc/batteryflow/key}
+          resources: {{- toYaml .Values.resources.simulator | nindent 12 }}
+          securityContext: {{- include "bf.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: key, mountPath: /etc/batteryflow, readOnly: true}
+      volumes:
+        - name: key
+          secret:
+            secretName: {{ .Values.existingSecret }}
+            items: [{key: demo-site-key, path: key}]

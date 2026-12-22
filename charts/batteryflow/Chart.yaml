@@ -1,0 +1,5 @@
+apiVersion: v2
+name: batteryflow
+description: Customer view of home battery, inverter and solar systems
+type: application
+version: 0.1.0

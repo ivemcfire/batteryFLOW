@@ -1,0 +1,38 @@
+# Digests are required: a release is one exact set of images. CI fills them in.
+images:
+  registry: ghcr.io/ivemcfire
+  api: ""
+  web: ""
+  simulator: ""
+
+# Secret with two keys: `sites.json` (the API's site list, holding key hashes only)
+# and `demo-site-key` (the simulator's own key).
+existingSecret: batteryflow
+
+publicTenant: demo
+
+ingress:
+  className: traefik
+  host: batteryflow.example.com
+  # Pods allowed to reach the web and API services.
+  controllerNamespace: kube-system
+  controllerLabels:
+    app.kubernetes.io/name: traefik
+
+serviceMonitor:
+  enabled: false
+  labels: {}
+  prometheusNamespace: monitoring
+
+nodeSelector: {}
+
+resources:
+  api:
+    requests: {cpu: 25m, memory: 96Mi}
+    limits: {memory: 256Mi}
+  web:
+    requests: {cpu: 5m, memory: 16Mi}
+    limits: {memory: 64Mi}
+  simulator:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {memory: 160Mi}

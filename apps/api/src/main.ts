@@ -1,0 +1,32 @@
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { buildApp } from './app.ts';
+import { parseSites } from './sites.ts';
+import { MemoryStore } from './store.ts';
+
+const sitesFile = process.env.SITES_FILE;
+if (!sitesFile) throw new Error('SITES_FILE is required');
+
+const { app, registry } = buildApp({
+  sites: parseSites(readFileSync(sitesFile, 'utf8')),
+  store: new MemoryStore(48 * 3_600_000),
+  publicTenant: process.env.PUBLIC_TENANT ?? 'demo',
+  logger: true,
+});
+
+// Separate port, so metrics are never reachable through the ingress.
+const metrics = createServer(async (_req, res) => {
+  res.setHeader('content-type', registry.contentType);
+  res.end(await registry.metrics());
+});
+
+await app.listen({ host: '0.0.0.0', port: Number(process.env.PORT ?? 8080) });
+metrics.listen(Number(process.env.METRICS_PORT ?? 9090));
+
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, async () => {
+    metrics.close();
+    await app.close();
+    process.exit(0);
+  });
+}

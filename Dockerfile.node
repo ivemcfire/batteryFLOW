@@ -1,0 +1,19 @@
+# Shared by the API and the simulator. Node runs the TypeScript directly, so there is no build step.
+FROM node:24-alpine@sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d341e7b5fb70
+# Picks up fixes released since the base image was built.
+RUN apk upgrade --no-cache
+ARG APP
+ENV NODE_ENV=production
+WORKDIR /srv
+COPY package.json package-lock.json ./
+COPY packages/contract/package.json packages/contract/
+COPY apps/api/package.json apps/api/
+COPY apps/simulator/package.json apps/simulator/
+COPY apps/web/package.json apps/web/
+RUN npm ci --omit=dev -w packages/contract -w apps/${APP} && npm cache clean --force \
+  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /opt/yarn*
+COPY packages/contract packages/contract
+COPY apps/${APP}/src apps/${APP}/src
+WORKDIR /srv/apps/${APP}
+USER 1000:1000
+CMD ["node", "src/main.ts"]

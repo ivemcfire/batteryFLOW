@@ -1,0 +1,149 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: ghcr.io/ivemcfire
+
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.20.0
+      - name: render and validate
+        run: |
+          digest="sha256:$(printf ci | sha256sum | cut -d' ' -f1)"
+          args=(--set "images.api=$digest,images.web=$digest,images.simulator=$digest,serviceMonitor.enabled=true")
+          helm lint charts/batteryflow "${args[@]}"
+          helm template bf charts/batteryflow "${args[@]}" > /tmp/rendered.yaml
+          docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary -ignore-missing-schemas < /tmp/rendered.yaml
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: /tmp/rendered.yaml
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Built and scanned on every PR; pushed only from main.
+  images:
+    needs: [code, chart, secrets]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - {app: api, file: Dockerfile.node}
+          - {app: simulator, file: Dockerfile.node}
+          - {app: web, file: Dockerfile.web}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          build-args: APP=${{ matrix.app }}
+          load: true
+          tags: scan:local
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,scope=${{ matrix.app }},mode=max
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: scan:local
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          build-args: APP=${{ matrix.app }}
+          push: true
+          tags: ${{ env.REGISTRY }}/batteryflow-${{ matrix.app }}:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+
+  # Proposes the release: a PR in the GitOps repository. Merging it is the deploy.
+  promote:
+    if: github.ref == 'refs/heads/main' && vars.GITOPS_REPO != ''
+    needs: images
+    runs-on: ubuntu-latest
+    concurrency: promote
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.GITOPS_APP_ID }}
+          private-key: ${{ secrets.GITOPS_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.GITOPS_REPO }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ vars.GITOPS_REPO }}
+          token: ${{ steps.app.outputs.token }}
+      - name: open the release PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        run: |
+          for app in api web simulator; do
+            digest=$(docker buildx imagetools inspect "$REGISTRY/batteryflow-$app:$GITHUB_SHA" --format '{{.Manifest.Digest}}')
+            [[ $digest == sha256:* ]] || { echo "no digest for $app"; exit 1; }
+            APP=$app DIGEST=$digest yq -i '.images[strenv(APP)] = strenv(DIGEST)' apps/batteryflow/values.yaml
+          done
+          yq -i '(.spec.sources[] | select(.path == "charts/batteryflow") | .targetRevision) = strenv(GITHUB_SHA)' \
+            platform/apps/batteryflow.yaml
+          git config user.name 'batteryflow-release'
+          git config user.email 'batteryflow-release@users.noreply.github.com'
+          git switch -c release/batteryflow
+          git commit -am "deploy(batteryflow): ${GITHUB_SHA::7}"
+          git push --force origin release/batteryflow
+          if [[ -z $(gh pr list --head release/batteryflow --state open --json number -q '.[].number') ]]; then
+            gh pr create --head release/batteryflow --title "deploy(batteryflow): ${GITHUB_SHA::7}" --body "Release of $SOURCE. Merge to deploy; revert to roll back."
+          else
+            gh pr edit release/batteryflow --title "deploy(batteryflow): ${GITHUB_SHA::7}" --body "Release of $SOURCE. Merge to deploy; revert to roll back."
+          fi

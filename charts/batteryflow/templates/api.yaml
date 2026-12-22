@@ -1,0 +1,65 @@
+{{- $ctx := dict "root" . "app" "api" "uid" 1000 }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels: {{- include "bf.labels" $ctx | nindent 4 }}
+spec:
+  # One replica: telemetry is held in memory until phase 3 adds a database.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "bf.labels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "bf.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "bf.podSpec" $ctx | nindent 6 }}
+      containers:
+        - name: api
+          image: {{ include "bf.image" $ctx }}
+          env:
+            - {name: SITES_FILE, value: /etc/batteryflow/sites.json}
+            - {name: PUBLIC_TENANT, value: {{ .Values.publicTenant | quote }}}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+          resources: {{- toYaml .Values.resources.api | nindent 12 }}
+          securityContext: {{- include "bf.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: sites, mountPath: /etc/batteryflow, readOnly: true}
+      volumes:
+        - name: sites
+          secret:
+            secretName: {{ .Values.existingSecret }}
+            items: [{key: sites.json, path: sites.json}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels: {{- include "bf.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "bf.labels" $ctx | nindent 4 }}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+    - {name: metrics, port: 9090, targetPort: metrics}
+{{- if .Values.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: api
+  labels: {{- mergeOverwrite (include "bf.labels" $ctx | fromYaml) .Values.serviceMonitor.labels | toYaml | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "bf.labels" $ctx | nindent 6 }}
+  endpoints:
+    - {port: metrics, interval: 60s}
+{{- end }}

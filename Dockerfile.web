@@ -1,0 +1,19 @@
+FROM node:24-alpine@sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d341e7b5fb70 AS build
+WORKDIR /srv
+COPY package.json package-lock.json ./
+COPY packages/contract/package.json packages/contract/
+COPY apps/api/package.json apps/api/
+COPY apps/simulator/package.json apps/simulator/
+COPY apps/web/package.json apps/web/
+RUN npm ci -w packages/contract -w apps/web
+COPY packages/contract packages/contract
+COPY apps/web apps/web
+RUN npm run build -w apps/web
+
+# Alpine's own nginx package gets security fixes sooner than the prebuilt nginx images.
+FROM alpine:3.24@sha256:0f49f331d9212aff11b932863be4eb01cdf962969aa86dab7d1ee21ac6f5f52b
+RUN apk upgrade --no-cache && apk add --no-cache nginx
+COPY apps/web/nginx.conf /etc/nginx/nginx.conf
+COPY --from=build /srv/apps/web/dist /usr/share/nginx/html
+USER 1000:1000
+CMD ["nginx", "-e", "/dev/stderr", "-g", "daemon off;"]
