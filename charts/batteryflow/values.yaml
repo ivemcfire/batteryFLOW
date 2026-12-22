@@ -12,6 +12,25 @@ existingSecret: batteryflow
 # Tenants readable without login. On a public address this must stay the demo only.
 publicTenants: [demo]
 
+# Sign-in with OpenID Connect. An empty issuer leaves it off. The provider must be told the redirect
+# address <publicUrl>/api/v1/auth/callback, sign ID tokens with a key pair (RS256 or similar), and put a
+# `groups` claim in them: the group `batteryflow:<tenant>` lets its members read that tenant's houses.
+oidc:
+  issuer: ""
+  clientId: ""
+  # Secret with two keys: `client-secret`, and `session-key` (at least 32 random characters).
+  # Changing the session key signs everyone out. The API reads both when it starts.
+  existingSecret: ""
+  # Where browsers find the page. Must be HTTPS. Default: https://<ingress.host>
+  publicUrl: ""
+  # The way from the API to the provider: either a namespace with pod labels, or a CIDR. The port is the one
+  # on the pod, not on its Service. If the issuer's name leads to an ingress controller, that is the pod to name.
+  egress:
+    namespace: ""
+    podLabels: {}
+    cidr: ""
+    port: 443
+
 # Namespaces in this cluster whose edge agents may report to the API directly.
 edgeNamespaces: []
 

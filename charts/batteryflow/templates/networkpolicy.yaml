@@ -103,6 +103,33 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+{{- if .Values.oidc.issuer }}
+{{- with .Values.oidc.egress }}
+{{- if eq (empty .cidr) (empty .namespace) }}
+{{- fail "oidc.egress needs either a cidr or a namespace with podLabels" }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-to-identity-provider
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: api}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- if .cidr }}
+        - ipBlock: {cidr: {{ .cidr }}}
+        {{- else }}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}
+          podSelector:
+            matchLabels: {{- required "oidc.egress.podLabels is required with a namespace" .podLabels | toYaml | nindent 14 }}
+        {{- end }}
+      ports: [{protocol: TCP, port: {{ .port }}}]
+{{- end }}
+{{- end }}
 {{- if .Values.serviceMonitor.enabled }}
 ---
 apiVersion: networking.k8s.io/v1

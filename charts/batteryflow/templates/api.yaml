@@ -22,6 +22,15 @@ spec:
             - {name: SITES_FILE, value: /etc/batteryflow/sites.json}
             - {name: VICTORIA_URL, value: http://victoriametrics:8428}
             - {name: PUBLIC_TENANTS, value: {{ join "," .Values.publicTenants | quote }}}
+            {{- with .Values.oidc }}
+            {{- if .issuer }}
+            - {name: OIDC_ISSUER, value: {{ .issuer | quote }}}
+            - {name: OIDC_CLIENT_ID, value: {{ required "oidc.clientId is required" .clientId | quote }}}
+            - {name: OIDC_CLIENT_SECRET_FILE, value: /etc/batteryflow-login/client-secret}
+            - {name: SESSION_KEY_FILE, value: /etc/batteryflow-login/session-key}
+            - {name: PUBLIC_URL, value: {{ .publicUrl | default (printf "https://%s" $.Values.ingress.host) | quote }}}
+            {{- end }}
+            {{- end }}
           ports:
             - {name: http, containerPort: 8080}
             - {name: metrics, containerPort: 9090}
@@ -35,11 +44,23 @@ spec:
           securityContext: {{- include "bf.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - {name: sites, mountPath: /etc/batteryflow, readOnly: true}
+            {{- if .Values.oidc.issuer }}
+            - {name: login, mountPath: /etc/batteryflow-login, readOnly: true}
+            {{- end }}
       volumes:
         - name: sites
           secret:
             secretName: {{ .Values.existingSecret }}
             items: [{key: sites.json, path: sites.json}]
+        {{- if .Values.oidc.issuer }}
+        - name: login
+          secret:
+            secretName: {{ required "oidc.existingSecret is required" .Values.oidc.existingSecret }}
+            defaultMode: 0440
+            items:
+              - {key: client-secret, path: client-secret}
+              - {key: session-key, path: session-key}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

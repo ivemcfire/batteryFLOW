@@ -48,6 +48,9 @@ jobs:
           args=(--set "images.api=$digest,images.web=$digest,images.simulator=$digest,serviceMonitor.enabled=true")
           helm lint charts/batteryflow "${args[@]}"
           helm template bf charts/batteryflow "${args[@]}" > /tmp/rendered.yaml
+          login=(--set "oidc.issuer=https://idp.example.com,oidc.clientId=ci,oidc.existingSecret=ci,oidc.egress.cidr=192.0.2.1/32")
+          helm lint charts/batteryflow "${args[@]}" "${login[@]}"
+          { echo ---; helm template bf charts/batteryflow "${args[@]}" "${login[@]}"; } >> /tmp/rendered.yaml
           edge=(--set "image.digest=$digest")
           helm lint charts/batteryflow-edge "${edge[@]}"
           { echo ---; helm template edge charts/batteryflow-edge "${edge[@]}"; } >> /tmp/rendered.yaml
