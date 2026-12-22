@@ -1,5 +1,5 @@
 import type { Energy, ForecastDay, Sample } from '@batteryflow/contract';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { PERIODS, startOf, type Period } from './energy.ts';
 import { time } from './format.ts';
 import { PowerFlow } from './PowerFlow.tsx';
@@ -14,7 +14,7 @@ const moment = (ts: number, period: Period) =>
 interface Props {
   /** Address of the site in the API. */
   base: string;
-  name: string;
+  title: ReactNode;
   simulated: boolean;
   stale: boolean;
   sample: Sample;
@@ -23,7 +23,7 @@ interface Props {
 }
 
 /** The power flow with live figures and the totals for a period, and the weather ahead. */
-export function Home({ base, name, simulated, stale, sample: s, forecast, now }: Props) {
+export function Home({ base, title, simulated, stale, sample: s, forecast, now }: Props) {
   const [period, setPeriod] = useState<Period>('Today');
   const from = startOf(period, now);
   const { data: energy, failed } = usePoll<Energy>(`${base}/energy?from=${from}`, 60_000);
@@ -39,7 +39,7 @@ export function Home({ base, name, simulated, stale, sample: s, forecast, now }:
         <div className="head">
           <div>
             <p className="eyebrow">batteryFLOW</p>
-            <h1>{name}</h1>
+            <h1>{title}</h1>
           </div>
           <div className="pills">
             <p className={stale ? 'pill stale' : 'pill'}>{stale ? 'Not live' : 'Live'}</p>

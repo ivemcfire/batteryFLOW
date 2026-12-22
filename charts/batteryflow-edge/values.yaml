@@ -1,0 +1,31 @@
+image:
+  repository: ghcr.io/ivemcfire/batteryflow-edge
+  digest: ""
+
+apiUrl: https://batteryflow.example.com
+
+# Secret with two keys: `site-key` and `ha-token`.
+existingSecret: batteryflow-edge
+
+historyDays: 9
+
+# Which entity holds which figure. An entry is a name, or {entity, scale} to change unit or sign.
+# Signs: batteryW > 0 is charging, gridW > 0 is importing.
+config:
+  homeAssistantUrl: http://homeassistant.local:8123
+  site:
+    soc: sensor.battery_soc
+    pvW: sensor.solar_power
+    loadW: sensor.house_power
+    batteryW: {entity: sensor.battery_discharge_power, scale: -1}
+    gridW: sensor.grid_power
+  packs: []
+
+# Where the pod may connect to, besides DNS. These are network policy egress rules.
+egress: []
+
+nodeSelector: {}
+
+resources:
+  requests: {cpu: 10m, memory: 64Mi}
+  limits: {memory: 256Mi}

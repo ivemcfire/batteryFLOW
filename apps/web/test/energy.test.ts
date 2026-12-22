@@ -1,7 +1,7 @@
 import { FLOWS } from '@batteryflow/contract/flow';
 import type { Energy } from '@batteryflow/contract';
 import { describe, expect, it } from 'vitest';
-import { selfPowered, startOf } from '../src/energy.ts';
+import { solarShare, startOf } from '../src/energy.ts';
 
 describe('periods', () => {
   const at = (...date: [number, number, number, number?]) => new Date(...date).getTime();
@@ -19,10 +19,14 @@ describe('periods', () => {
   });
 });
 
-describe('self-powered', () => {
+describe('solar share', () => {
   const kwh = (some: Partial<Energy['kwh']>) => ({ ...Object.fromEntries(FLOWS.map((f) => [f, 0])), ...some }) as Energy['kwh'];
-  it('is the share that did not come from the grid', () => {
-    expect(selfPowered(kwh({ 'solar-house': 2, 'battery-house': 1, 'grid-house': 1 }))).toBe(0.75);
+  it('counts solar used directly and stored', () => {
+    expect(solarShare(kwh({ used: 10, 'solar-house': 2, 'solar-battery': 3, 'solar-grid': 4 }))).toBe(0.5);
   });
-  it('is unknown when nothing was used', () => expect(selfPowered(kwh({}))).toBeNull());
+  it('does not count a battery charged from the grid', () => {
+    expect(solarShare(kwh({ used: 10, 'battery-house': 10, 'grid-battery': 10 }))).toBe(0);
+  });
+  it('stops at everything', () => expect(solarShare(kwh({ used: 5, 'solar-battery': 9 }))).toBe(1));
+  it('is unknown when nothing was used', () => expect(solarShare(kwh({}))).toBeNull());
 });

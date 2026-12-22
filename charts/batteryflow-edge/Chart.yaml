@@ -1,0 +1,4 @@
+apiVersion: v2
+name: batteryflow-edge
+description: Reads one Home Assistant and reports to batteryFLOW. Runs at the site.
+version: 0.1.0

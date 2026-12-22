@@ -47,6 +47,9 @@ jobs:
           args=(--set "images.api=$digest,images.web=$digest,images.simulator=$digest,serviceMonitor.enabled=true")
           helm lint charts/batteryflow "${args[@]}"
           helm template bf charts/batteryflow "${args[@]}" > /tmp/rendered.yaml
+          edge=(--set "image.digest=$digest")
+          helm lint charts/batteryflow-edge "${edge[@]}"
+          { echo ---; helm template edge charts/batteryflow-edge "${edge[@]}"; } >> /tmp/rendered.yaml
           docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary -ignore-missing-schemas < /tmp/rendered.yaml
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -138,13 +141,19 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SOURCE: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
         run: |
-          for app in api web simulator; do
+          for app in api web simulator edge; do
             digest=$(docker buildx imagetools inspect "$REGISTRY/batteryflow-$app:$GITHUB_SHA" --format '{{.Manifest.Digest}}')
             [[ $digest == sha256:* ]] || { echo "no digest for $app"; exit 1; }
-            APP=$app DIGEST=$digest yq -i '.images[strenv(APP)] = strenv(DIGEST)' apps/batteryflow/values.yaml
+            if [[ $app == edge ]]; then
+              DIGEST=$digest yq -i '.image.digest = strenv(DIGEST)' apps/batteryflow-edge/values.yaml
+            else
+              APP=$app DIGEST=$digest yq -i '.images[strenv(APP)] = strenv(DIGEST)' apps/batteryflow/values.yaml
+            fi
           done
-          yq -i '(.spec.sources[] | select(.path == "charts/batteryflow") | .targetRevision) = strenv(GITHUB_SHA)' \
-            platform/apps/batteryflow.yaml
+          for app in batteryflow batteryflow-edge; do
+            APP=$app yq -i '(.spec.sources[] | select(.path == "charts/" + strenv(APP)) | .targetRevision) = strenv(GITHUB_SHA)' \
+              "platform/apps/$app.yaml"
+          done
           git config user.name 'batteryflow-release'
           git config user.email 'batteryflow-release@users.noreply.github.com'
           git switch -c release/batteryflow

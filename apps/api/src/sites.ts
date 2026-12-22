@@ -15,9 +15,8 @@ export const hashKey = (key: string) => createHash('sha256').update(key).digest(
 
 export function parseSites(json: string): Site[] {
   const sites = z.array(Site).parse(JSON.parse(json));
-  const ids = new Set(sites.map((s) => `${s.tenant}/${s.id}`));
   const keys = new Set(sites.map((s) => s.keySha256));
-  if (ids.size !== sites.length) throw new Error('duplicate site');
+  if (new Set(sites.map((s) => s.id)).size !== sites.length) throw new Error('two sites share an id');
   if (keys.size !== sites.length) throw new Error('two sites share a key');
   return sites;
 }

@@ -1,6 +1,6 @@
 import type { Energy, Sample } from '@batteryflow/contract';
 import { flows, IDLE_W, routes, type Flow as FlowName } from '@batteryflow/contract/flow';
-import { selfPowered } from './energy.ts';
+import { solarShare } from './energy.ts';
 import { percent, power } from './format.ts';
 import { ICONS } from './icons.tsx';
 
@@ -44,7 +44,7 @@ export function PowerFlow({ sample: s, energy: e }: Props) {
   const hasCar = s.evW !== undefined;
   const carW = s.evW ?? 0;
   const direction = flows(s);
-  const own = e && selfPowered(e);
+  const solar = e && solarShare(e);
 
   const nodes: NodeProps[] = [
     {
@@ -65,8 +65,8 @@ export function PowerFlow({ sample: s, energy: e }: Props) {
     {
       slot: 'house', name: 'House', x: 318, y: 234, live: power(s.loadW),
       state: hasCar ? 'Car included' : 'In use',
-      totals: e ? [`Used ${kwh(e.used)}`, ...(own === null ? [] : [`${Math.round(own * 100)}% self-powered`])] : [],
-      shares: e && own !== null
+      totals: e ? [`Used ${kwh(e.used)}`, ...(solar === null ? [] : [`${Math.round(solar * 100)}% solar`])] : [],
+      shares: e && e.used > 0
         ? { solar: e['solar-house'], battery: e['battery-house'], grid: e['grid-house'] }
         : undefined,
     },

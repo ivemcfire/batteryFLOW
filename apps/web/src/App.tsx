@@ -16,7 +16,13 @@ const viewFromHash = (): View => {
 
 export function App() {
   const sites = usePoll<SiteSummary[]>('/api/v1/sites', 60_000);
-  const site = sites.data?.[0];
+  const [chosen, choose] = useState(() => localStorage.getItem('site'));
+  const site = sites.data?.find((s) => s.id === chosen) ?? sites.data?.[0];
+  const title = sites.data && sites.data.length > 1 ? (
+    <select aria-label="House" value={site!.id} onChange={(e) => { localStorage.setItem('site', e.target.value); choose(e.target.value); }}>
+      {sites.data.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+    </select>
+  ) : (site?.name ?? 'Your system');
   const base = site ? `/api/v1/sites/${site.id}` : null;
   const latest = usePoll<Sample>(base && `${base}/latest`, 10_000);
   const history = usePoll<Point[]>(base && `${base}/history?hours=24`, 60_000);
@@ -46,7 +52,7 @@ export function App() {
         <header>
           <div>
             <p className="brand">batteryFLOW</p>
-            <h1>{site?.name ?? 'Your system'}</h1>
+            <h1>{title}</h1>
           </div>
           {site?.simulated && <p className="badge">Simulated data</p>}
         </header>
@@ -59,8 +65,9 @@ export function App() {
         <>
           {view === 'home' && (
             <Home
+              key={base}
               base={base!}
-              name={site?.name ?? 'Your system'}
+              title={title}
               simulated={site?.simulated ?? false}
               stale={stale}
               sample={s}

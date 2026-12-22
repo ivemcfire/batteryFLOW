@@ -21,7 +21,7 @@ spec:
           env:
             - {name: SITES_FILE, value: /etc/batteryflow/sites.json}
             - {name: VICTORIA_URL, value: http://victoriametrics:8428}
-            - {name: PUBLIC_TENANT, value: {{ .Values.publicTenant | quote }}}
+            - {name: PUBLIC_TENANTS, value: {{ join "," .Values.publicTenants | quote }}}
           ports:
             - {name: http, containerPort: 8080}
             - {name: metrics, containerPort: 9090}
