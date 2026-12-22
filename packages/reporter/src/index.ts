@@ -13,7 +13,7 @@ export interface Source {
   live(): Promise<Sample | null>;
   /** Recorded samples after `from` and before `to`, oldest first. */
   past(from: number, to: number): AsyncIterable<Sample[]> | Iterable<Sample[]>;
-  forecast?(): ForecastDay[];
+  forecast?(): ForecastDay[] | undefined;
 }
 
 /** The stretch the platform is missing before `now`, or null when it is up to date. */
