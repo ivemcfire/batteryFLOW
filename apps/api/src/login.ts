@@ -58,6 +58,7 @@ export function addLogin(app: FastifyInstance, login: LoginConfig | undefined, n
   const provider = () => {
     found ??= oidc.discovery(login.issuer, login.clientId, login.clientSecret, undefined, {
       timeout: 5,
+      ...(login.internalUrl && { [oidc.customFetch]: inside(login.issuer, login.internalUrl) }),
       // The library checks ID token signatures only when asked to.
       execute: [oidc.enableNonRepudiationChecks, ...(isLoopback(login.issuer) ? [oidc.allowInsecureRequests] : [])],
     }).catch((err) => {
@@ -120,6 +121,17 @@ export function addLogin(app: FastifyInstance, login: LoginConfig | undefined, n
 
   return userOf;
 }
+
+/**
+ * Sends requests for the issuer to its address inside the cluster, so they need not go out and back in through
+ * whatever guards the public one. The provider still hears its public name, and answers as that issuer.
+ */
+const inside = (issuer: URL, internal: URL): oidc.CustomFetch => (address, options) => {
+  const url = new URL(address);
+  if (url.origin !== issuer.origin) throw new Error(`the provider named an address elsewhere: ${url.origin}`);
+  const headers = { ...options.headers, 'x-forwarded-host': issuer.host, 'x-forwarded-proto': issuer.protocol.slice(0, -1) };
+  return fetch(new URL(url.pathname + url.search, internal), { ...options, headers } as RequestInit);
+};
 
 /** The only place where tenants come from: groups in an ID token that has been verified. */
 function userFrom(claims: oidc.IDToken): Omit<User, 'expiresAt'> {

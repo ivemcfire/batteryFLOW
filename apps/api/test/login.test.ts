@@ -28,7 +28,7 @@ let provider: Awaited<ReturnType<typeof startProvider>>;
 const env = (issuer = provider.issuer) => ({ OIDC_ISSUER: issuer, OIDC_CLIENT_ID: CLIENT.id, PUBLIC_URL, ...SECRET_FILES });
 
 beforeAll(async () => { provider = await startProvider(CALLBACK); });
-beforeEach(() => { Object.assign(provider, { person: ALICE, override: {}, forge: false }); });
+beforeEach(() => { Object.assign(provider, { issuer: provider.url, forwardedHosts: [], person: ALICE, override: {}, forge: false }); });
 afterAll(async () => {
   await provider.close();
   rmSync(dir, { recursive: true });
@@ -59,7 +59,7 @@ async function setup(login: LoginConfig | 'off' = loginConfig(env())!) {
     const authorize = async () => {
       const start = await get('/api/v1/auth/login');
       expect(start.statusCode).toBe(302);
-      const back = await fetch(start.headers.location as string, { redirect: 'manual' });
+      const back = await fetch((start.headers.location as string).replace(provider.issuer, provider.url), { redirect: 'manual' });
       expect(back.status).toBe(302);
       return new URL(back.headers.get('location')!);
     };
@@ -79,6 +79,27 @@ const refused = async (b: Browser, res: Awaited<ReturnType<Browser['open']>>) =>
   expect(await b.me()).toBeNull();
   expect(await b.sites()).toEqual(['show-house']);
 };
+
+describe('provider reached from inside', () => {
+  it('sends browsers to the public name, and its own requests to the inside address', async () => {
+    provider.issuer = 'https://auth.example.com';
+    const { browser } = await setup(loginConfig({ ...env(), OIDC_INTERNAL_URL: provider.url })!);
+    const b = browser();
+    expect((await b.get('/api/v1/auth/login')).headers.location).toMatch(/^https:\/\/auth\.example\.com\/authorize\?/);
+    provider.forwardedHosts = [];
+    expect((await b.signIn()).headers.location).toBe('/');
+    expect(await b.sites()).toEqual(['show-house', 'house-a']);
+    expect(provider.forwardedHosts.filter(Boolean)).toEqual(['auth.example.com', 'auth.example.com']); // token, keys
+  });
+
+  it('still refuses a token from another issuer', async () => {
+    provider.issuer = 'https://auth.example.com';
+    const { browser } = await setup(loginConfig({ ...env(), OIDC_INTERNAL_URL: provider.url })!);
+    provider.override = { iss: provider.url };
+    const b = browser();
+    await refused(b, await b.signIn());
+  });
+});
 
 describe('tenant isolation', () => {
   // Every route that does not name a site. A new one has to be added here on purpose, or named in a path and tested below.

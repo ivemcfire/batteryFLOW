@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 
 export interface LoginConfig {
   issuer: URL;
+  /** Where this server reaches the provider, when that is not the issuer's own address. */
+  internalUrl?: URL;
   clientId: string;
   clientSecret: string;
   /** Origin the browser uses. Redirects are built from this, never from the Host header. */
@@ -22,11 +24,14 @@ export function loginConfig(env: Record<string, string | undefined>): LoginConfi
 
   const publicUrl = secureUrl('PUBLIC_URL', env.PUBLIC_URL!);
   if (publicUrl.href !== `${publicUrl.origin}/`) throw new Error('PUBLIC_URL must be an origin, without a path');
+  const internalUrl = env.OIDC_INTERNAL_URL ? URL.parse(env.OIDC_INTERNAL_URL) : undefined;
+  if (internalUrl === null) throw new Error('OIDC_INTERNAL_URL is not a URL');
   const secret = readSecret('SESSION_KEY_FILE', env.SESSION_KEY_FILE!);
   if (secret.length < 32) throw new Error('the session key must be at least 32 random characters');
   const key = (purpose: string) => Buffer.from(hkdfSync('sha256', secret, '', `batteryflow ${purpose}`, 32));
   return {
     issuer: secureUrl('OIDC_ISSUER', env.OIDC_ISSUER!),
+    ...(internalUrl && { internalUrl }),
     clientId: env.OIDC_CLIENT_ID!,
     clientSecret: readSecret('OIDC_CLIENT_SECRET_FILE', env.OIDC_CLIENT_SECRET_FILE!),
     publicUrl,
