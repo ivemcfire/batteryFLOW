@@ -3,13 +3,17 @@ import { createServer } from 'node:http';
 import { buildApp } from './app.ts';
 import { parseSites } from './sites.ts';
 import { MemoryStore } from './store.ts';
+import { VictoriaStore } from './victoria.ts';
 
 const sitesFile = process.env.SITES_FILE;
 if (!sitesFile) throw new Error('SITES_FILE is required');
 
+const { VICTORIA_URL } = process.env;
+if (!VICTORIA_URL) console.warn('VICTORIA_URL is not set: telemetry is kept in memory only');
+
 const { app, registry } = buildApp({
   sites: parseSites(readFileSync(sitesFile, 'utf8')),
-  store: new MemoryStore(48 * 3_600_000),
+  store: VICTORIA_URL ? new VictoriaStore(VICTORIA_URL) : new MemoryStore(48 * 3_600_000),
   publicTenant: process.env.PUBLIC_TENANT ?? 'demo',
   logger: true,
 });

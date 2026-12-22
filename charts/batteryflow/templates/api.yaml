@@ -5,7 +5,7 @@ metadata:
   name: api
   labels: {{- include "bf.labels" $ctx | nindent 4 }}
 spec:
-  # One replica: telemetry is held in memory until phase 3 adds a database.
+  # One replica: the newest sample and the forecast of each site are held in memory.
   replicas: 1
   strategy: {type: Recreate}
   selector:
@@ -20,6 +20,7 @@ spec:
           image: {{ include "bf.image" $ctx }}
           env:
             - {name: SITES_FILE, value: /etc/batteryflow/sites.json}
+            - {name: VICTORIA_URL, value: http://victoriametrics:8428}
             - {name: PUBLIC_TENANT, value: {{ .Values.publicTenant | quote }}}
           ports:
             - {name: http, containerPort: 8080}

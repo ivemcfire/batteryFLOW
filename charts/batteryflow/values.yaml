@@ -11,6 +11,16 @@ existingSecret: batteryflow
 
 publicTenant: demo
 
+# Days of past the simulated house invents when the database is empty.
+demoHistoryDays: 370
+
+# Telemetry database. Not reachable from outside the chart's own API.
+victoriametrics:
+  image: docker.io/victoriametrics/victoria-metrics@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14 # v1.159.0
+  retention: 400d
+  storage: 10Gi
+  storageClassName: ""
+
 ingress:
   className: traefik
   host: batteryflow.example.com
@@ -30,6 +40,9 @@ resources:
   api:
     requests: {cpu: 25m, memory: 96Mi}
     limits: {memory: 256Mi}
+  victoriametrics:
+    requests: {cpu: 25m, memory: 128Mi}
+    limits: {memory: 512Mi}
   web:
     requests: {cpu: 5m, memory: 16Mi}
     limits: {memory: 64Mi}

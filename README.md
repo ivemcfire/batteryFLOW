@@ -3,8 +3,8 @@
 A customer view of a home battery, inverter and solar system: more detail than the manufacturer's app,
 running on Kubernetes and delivered through GitOps.
 
-**Status: phase 2 of 7.** A simulated house reports to the API and the page shows it live.
-Real hardware, login and remote control come next.
+**Status: phase 3 of 7.** A simulated house reports to the API, its history is kept in a database, and the
+page shows live power with totals up to a year. Real hardware, login and remote control come next.
 
 ## How it fits together
 
@@ -12,12 +12,13 @@ Real hardware, login and remote control come next.
 flowchart LR
   sim[Simulator] -- "HTTPS, site key" --> api[API]
   web[Web page] --> api
-  api --> store[(Telemetry, in memory)]
+  api --> store[(VictoriaMetrics)]
 ```
 
 | Path | What it is |
 |---|---|
 | `packages/contract` | The one definition of what a site sends and a client reads |
+| `packages/reporter` | Sends samples and fills gaps; shared by everything that reports for a site |
 | `apps/api` | Takes in telemetry, serves it per tenant, exposes metrics on a separate port |
 | `apps/simulator` | An invented house that behaves like a real site, gaps and all |
 | `apps/web` | The page |
@@ -33,11 +34,13 @@ flowchart LR
 ## Decisions
 
 - [Sites connect out, nothing connects in](docs/adr/0001-sites-connect-out.md)
-- [Telemetry in memory until real data arrives](docs/adr/0002-memory-store-first.md)
 - [Deploy by digest, through a pull request](docs/adr/0003-deploy-by-digest-through-a-pull-request.md)
+- [Telemetry in VictoriaMetrics, behind the API](docs/adr/0004-victoriametrics-behind-the-api.md)
 
 ## Run the checks
 
     npm ci && npm run check
+
+Set `VICTORIA_URL` to a running VictoriaMetrics to include the database tests.
 
 Built with AI assistance (Claude).

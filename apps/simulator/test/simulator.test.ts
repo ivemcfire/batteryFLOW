@@ -1,7 +1,7 @@
 import { ForecastDay, Sample } from '@batteryflow/contract';
 import { describe, expect, it } from 'vitest';
 import { dayOf, House } from '../src/house.ts';
-import { BACKFILL_MS, gapBefore, report } from '../src/reporter.ts';
+import { past } from '../src/past.ts';
 import { forecast } from '../src/weather.ts';
 
 const START = 1_800_000_000_000;
@@ -57,23 +57,13 @@ describe('weather', () => {
   });
 });
 
-describe('reporter', () => {
-  it('sees no gap when the previous sample is recent', () => {
-    expect(gapBefore(START, START - 10_000)).toBeNull();
-  });
-
-  it('fills a whole day for an empty API, in batches', async () => {
-    const batches: number[] = [];
-    const live = new House(START).sample(START);
-    const past = (from: number, to: number) => {
-      expect(to - from).toBe(BACKFILL_MS);
-      return Array.from({ length: 1200 }, () => live);
-    };
-    const filled = await report(START, live, past, async (samples) => {
-      batches.push(samples.length);
-      return { accepted: samples.length, previousTs: null };
-    });
-    expect(filled).toBe(1200);
-    expect(batches).toEqual([1, 500, 500, 200]);
-  });
+it('recreates the past in even steps, finer when it is short', () => {
+  const minutes = (from: number, to: number) => {
+    const ts = [...past(from, to)].flat().map((s) => s.ts);
+    expect(ts[0]).toBeGreaterThan(from);
+    expect(ts.at(-1)).toBeLessThan(to);
+    return new Set(ts.slice(1).map((t, i) => (t - ts[i]!) / 60_000));
+  };
+  expect(minutes(START - 6 * 3_600_000, START)).toEqual(new Set([1]));
+  expect(minutes(START - 5 * 86_400_000, START)).toEqual(new Set([5]));
 });

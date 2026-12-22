@@ -1,39 +1,37 @@
-import type { ForecastDay, Point, Sample } from '@batteryflow/contract';
+import type { Energy, ForecastDay, Sample } from '@batteryflow/contract';
 import { useState } from 'react';
-import { routeEnergy, sinceMidnight, totals } from './energy.ts';
+import { PERIODS, startOf, type Period } from './energy.ts';
 import { time } from './format.ts';
 import { PowerFlow } from './PowerFlow.tsx';
+import { usePoll } from './usePoll.ts';
 import { upcoming, Weather } from './Weather.tsx';
 
-const PERIODS = ['Today', 'Week', 'Month', 'Year'] as const;
-type Period = (typeof PERIODS)[number];
-
+/** Totals that begin later than this into a period say so. */
+const LATE_MS = 15 * 60_000;
+const moment = (ts: number, period: Period) =>
+  period === 'Today' ? time(ts) : new Date(ts).toLocaleDateString('en', { day: 'numeric', month: 'long' });
 
 interface Props {
+  /** Address of the site in the API. */
+  base: string;
   name: string;
   simulated: boolean;
   stale: boolean;
   sample: Sample;
-  history: Point[] | null;
-  historyFailed: boolean;
   forecast: ForecastDay[];
-  bucketMs: number;
   now: number;
 }
 
-/** The power flow with live figures and today's totals, and the weather ahead. */
-export function Home({ name, simulated, stale, sample: s, history, historyFailed, forecast, bucketMs, now }: Props) {
+/** The power flow with live figures and the totals for a period, and the weather ahead. */
+export function Home({ base, name, simulated, stale, sample: s, forecast, now }: Props) {
   const [period, setPeriod] = useState<Period>('Today');
-  const points = history ? sinceMidnight(history, now) : [];
-  // Only today can be totalled: the server keeps one day of history for this page.
-  const today = period === 'Today' && points.length > 0 ? points : null;
-
-  const first = points[0];
-  const late = first && first.ts - new Date(now).setHours(0, 0, 0, 0) > 2 * bucketMs;
-  // Only shown when the totals are missing or do not cover the whole day.
-  const status = today
-    ? late ? `since ${time(first.ts)}` : null
-    : period === 'Today' && historyFailed ? 'History cannot be loaded' : 'Not enough history yet';
+  const from = startOf(period, now);
+  const { data: energy, failed } = usePoll<Energy>(`${base}/energy?from=${from}`, 60_000);
+  const counted = energy?.since != null ? energy : null;
+  // Only shown when the totals are missing or do not cover the whole period.
+  const status = counted
+    ? counted.since! - from > LATE_MS ? `since ${moment(counted.since!, period)}` : null
+    : failed ? 'Totals cannot be loaded' : energy ? 'Not enough history yet' : null;
 
   return (
     <div className="home">
@@ -60,7 +58,7 @@ export function Home({ name, simulated, stale, sample: s, history, historyFailed
         </fieldset>
         <p className="note" role="status">{status && `${period} · ${status}`}</p>
 
-        <PowerFlow sample={s} today={today && { ...totals(today, bucketMs), routes: routeEnergy(today, bucketMs) }} />
+        <PowerFlow sample={s} energy={counted && counted.kwh} />
       </section>
       <Weather days={upcoming(forecast, now)} now={now} />
     </div>

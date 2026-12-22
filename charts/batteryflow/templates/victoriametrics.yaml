@@ -1,0 +1,65 @@
+{{- $ctx := dict "root" . "app" "victoriametrics" "uid" 1000 }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: victoriametrics
+  labels: {{- include "bf.labels" $ctx | nindent 4 }}
+spec:
+  serviceName: victoriametrics
+  replicas: 1
+  selector:
+    matchLabels: {{- include "bf.labels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "bf.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "bf.podSpec" $ctx | nindent 6 }}
+      containers:
+        - name: victoriametrics
+          image: {{ .Values.victoriametrics.image }}
+          args:
+            - -storageDataPath=/data
+            - -retentionPeriod={{ .Values.victoriametrics.retention }}
+            - -dedup.minScrapeInterval=1ms # a sample sent twice counts once
+            # Sized with a year of readings every 10 seconds: totals peak near 300 MB.
+            - -memory.allowedPercent=40
+            - -search.maxConcurrentRequests=2
+            - -search.maxQueueDuration=30s
+          env:
+            - {name: GOMEMLIMIT, value: 400MiB}
+          ports:
+            - {name: http, containerPort: 8428}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 30
+            failureThreshold: 6
+          resources: {{- toYaml .Values.resources.victoriametrics | nindent 12 }}
+          securityContext: {{- include "bf.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.victoriametrics.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.victoriametrics.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoriametrics
+  labels: {{- include "bf.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "bf.labels" $ctx | nindent 4 }}
+  ports:
+    - {name: http, port: 8428, targetPort: http}

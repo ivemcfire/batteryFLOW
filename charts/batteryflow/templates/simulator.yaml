@@ -20,6 +20,7 @@ spec:
           env:
             - {name: API_URL, value: http://api}
             - {name: SITE_KEY_FILE, value: /etc/batteryflow/key}
+            - {name: HISTORY_DAYS, value: {{ .Values.demoHistoryDays | quote }}}
           resources: {{- toYaml .Values.resources.simulator | nindent 12 }}
           securityContext: {{- include "bf.containerSecurity" . | nindent 12 }}
           volumeMounts:

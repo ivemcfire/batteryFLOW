@@ -1,6 +1,6 @@
-import type { Sample } from '@batteryflow/contract';
-import { selfPowered, type RouteEnergy, type totals } from './energy.ts';
-import { flows, IDLE_W, routes } from './flow.ts';
+import type { Energy, Sample } from '@batteryflow/contract';
+import { flows, IDLE_W, routes, type Flow as FlowName } from '@batteryflow/contract/flow';
+import { selfPowered } from './energy.ts';
 import { percent, power } from './format.ts';
 import { ICONS } from './icons.tsx';
 
@@ -8,7 +8,7 @@ const RADIUS = 44;
 const LINE = 17;
 
 // Each wire is drawn in one direction. `mid` is a point on it, with the angle the wire runs at there.
-// `label` is where today's energy along it is written.
+// `label` is where the energy along it is written.
 const WIRES = [
   { ends: ['solar', 'battery'], d: 'M190 146V320', mid: { x: 190, y: 272, angle: 90 }, label: { x: 190, y: 303 } },
   { ends: ['grid', 'house'], d: 'M106 234H274', mid: { x: 118, y: 234, angle: 0 }, label: { x: 139, y: 229 } },
@@ -22,16 +22,17 @@ const CAR_WIRE = { d: 'M318 190V146', mid: { x: 318, y: 168, angle: -90 } };
 
 /** Seconds for one trip. Steps, not a formula, so small changes in power do not make the dot jump. */
 const duration = (w: number) => (w > 3000 ? 1.5 : w > 1000 ? 2.5 : w > 300 ? 3.5 : 5);
-const kwh = (v: number) => `${v.toFixed(1)} kWh`;
+const figure = (v: number) => v.toFixed(v < 100 ? 1 : 0);
+const kwh = (v: number) => `${figure(v)} kWh`;
 
 interface Props {
   sample: Sample;
-  /** Null while there is nothing to total. */
-  today: (ReturnType<typeof totals> & { routes: RouteEnergy }) | null;
+  /** Totals for the chosen period. Null while there is nothing to total. */
+  energy: Energy['kwh'] | null;
 }
 
-/** The whole system in one picture: live power, who supplies whom, and today's energy along every route. */
-export function PowerFlow({ sample: s, today }: Props) {
+/** The whole system in one picture: live power, who supplies whom, and the energy along every route. */
+export function PowerFlow({ sample: s, energy: e }: Props) {
   const live = routes(s);
   const active = WIRES.flatMap((wire) => {
     const [a, b] = wire.ends;
@@ -43,30 +44,30 @@ export function PowerFlow({ sample: s, today }: Props) {
   const hasCar = s.evW !== undefined;
   const carW = s.evW ?? 0;
   const direction = flows(s);
-  const own = today && selfPowered(today.routes);
+  const own = e && selfPowered(e);
 
   const nodes: NodeProps[] = [
     {
       slot: 'solar', name: 'Solar', x: 190, y: 102, above: true, live: power(s.pvW),
       state: direction.solar === 'idle' ? 'No production' : 'Producing',
-      totals: today ? [kwh(today.produced)] : [],
+      totals: e ? [kwh(e.produced)] : [],
     },
     {
       slot: 'grid', name: 'Grid', x: 62, y: 234, live: power(s.gridW),
       state: { toInverter: 'Importing', fromInverter: 'Exporting', idle: 'Not in use' }[direction.grid],
-      totals: today ? [`Imported ${kwh(today.imported)}`, `Exported ${kwh(today.exported)}`] : [],
+      totals: e ? [`Imported ${kwh(e.imported)}`, `Exported ${kwh(e.exported)}`] : [],
     },
     {
       slot: 'battery', name: 'Battery', x: 190, y: 364, live: percent(s.soc), second: power(s.batteryW),
       state: { toInverter: 'Discharging', fromInverter: 'Charging', idle: 'Idle' }[direction.battery],
-      totals: today ? [`Charged ${today.charged.toFixed(1)} · Discharged ${kwh(today.discharged)}`] : [],
+      totals: e ? [`Charged ${figure(e.charged)} · Discharged ${kwh(e.discharged)}`] : [],
     },
     {
       slot: 'house', name: 'House', x: 318, y: 234, live: power(s.loadW),
       state: hasCar ? 'Car included' : 'In use',
-      totals: today ? [`Used ${kwh(today.used)}`, ...(own === null ? [] : [`${Math.round(own * 100)}% self-powered`])] : [],
-      shares: today && own !== null
-        ? { solar: today.routes['solar-house'], battery: today.routes['battery-house'], grid: today.routes['grid-house'] }
+      totals: e ? [`Used ${kwh(e.used)}`, ...(own === null ? [] : [`${Math.round(own * 100)}% self-powered`])] : [],
+      shares: e && own !== null
+        ? { solar: e['solar-house'], battery: e['battery-house'], grid: e['grid-house'] }
         : undefined,
     },
   ];
@@ -74,11 +75,11 @@ export function PowerFlow({ sample: s, today }: Props) {
     nodes.push({
       slot: 'ev', name: 'EV charger', x: 318, y: 102, above: true, live: power(carW),
       state: carW > IDLE_W ? 'Charging' : 'Not charging',
-      totals: today ? [kwh(today.car)] : [],
+      totals: e ? [kwh(e.car)] : [],
     });
   }
   const summary = nodes
-    .map((n) => `${n.name}: ${[n.live, n.second, n.state, ...n.totals.map((t) => `${t} today`)].filter(Boolean).join(', ')}.`)
+    .map((n) => `${n.name}: ${[n.live, n.second, n.state, ...n.totals].filter(Boolean).join(', ')}.`)
     .join(' ');
 
   return (
@@ -86,10 +87,10 @@ export function PowerFlow({ sample: s, today }: Props) {
       {[...WIRES, ...(hasCar ? [CAR_WIRE] : [])].map(({ d }) => <path key={d} className="wire" d={d} />)}
       {active.map((flow) => <Flow key={`${flow.d}${flow.reverse}`} {...flow} />)}
       {carW > IDLE_W && <Flow {...CAR_WIRE} slot="ev" w={carW} reverse={false} />}
-      {today && WIRES.map(({ ends: [a, b], label }) => {
-        const back = b === 'house' ? 0 : today.routes[`${b}-${a}` as keyof RouteEnergy] ?? 0;
-        const energy = today.routes[`${a}-${b}`] + back;
-        return energy >= 0.05 && <text key={`${a}-${b}`} className="along" {...label}>{energy.toFixed(1)}</text>;
+      {e && WIRES.map(({ ends: [a, b], label }) => {
+        // Grid and battery feed each other over one wire, so both directions count.
+        const total = e[`${a}-${b}` as FlowName] + (e[`${b}-${a}` as FlowName] ?? 0);
+        return total >= 0.05 && <text key={`${a}-${b}`} className="along" {...label}>{figure(total)}</text>;
       })}
       {nodes.map((n) => <Node key={n.slot} {...n} />)}
     </svg>

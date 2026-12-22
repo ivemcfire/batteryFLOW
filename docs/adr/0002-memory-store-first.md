@@ -1,6 +1,6 @@
 # 0002: Telemetry in memory until real data arrives
 
-**Status:** accepted, 2026-12-22; to be superseded in phase 3
+**Status:** superseded by 0004, 2026-12-22
 
 **Context.** The first release proves the path from commit to cluster using simulated data only.
 

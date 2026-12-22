@@ -1,42 +1,20 @@
-import type { Point } from '@batteryflow/contract';
-import { split, type Route } from './flow.ts';
+import type { Energy } from '@batteryflow/contract';
 
-export function sinceMidnight(points: Point[], now: number) {
-  const midnight = new Date(now).setHours(0, 0, 0, 0);
-  return points.filter((p) => p.ts >= midnight);
-}
+export const PERIODS = ['Today', 'Week', 'Month', 'Year'] as const;
+export type Period = (typeof PERIODS)[number];
 
-/** kWh through each meter. Grid and battery are counted by direction, whatever the other end was. */
-export function totals(points: Point[], bucketMs: number) {
-  const t = { imported: 0, exported: 0, produced: 0, charged: 0, discharged: 0, used: 0, car: 0 };
-  const kwh = bucketMs / 3_600_000 / 1000;
-  for (const p of points) {
-    t.imported += Math.max(0, p.gridW) * kwh;
-    t.exported += Math.max(0, -p.gridW) * kwh;
-    t.produced += p.pvW * kwh;
-    t.charged += Math.max(0, p.batteryW) * kwh;
-    t.discharged += Math.max(0, -p.batteryW) * kwh;
-    t.used += p.loadW * kwh;
-    t.car += (p.evW ?? 0) * kwh;
-  }
-  return t;
-}
-
-export type RouteEnergy = Record<`${Route['from']}-${Route['to']}`, number>;
-
-/** kWh along each route. Each point is the average over `bucketMs`. */
-export function routeEnergy(points: Point[], bucketMs: number): RouteEnergy {
-  const sum: RouteEnergy = {
-    'solar-house': 0, 'solar-battery': 0, 'solar-grid': 0,
-    'battery-house': 0, 'battery-battery': 0, 'battery-grid': 0,
-    'grid-house': 0, 'grid-battery': 0, 'grid-grid': 0,
-  };
-  for (const p of points) for (const r of split(p)) sum[`${r.from}-${r.to}`] += (r.w * bucketMs) / 3_600_000 / 1000;
-  return sum;
+/** Local midnight at the start of today, this week (Monday), this month or this year. */
+export function startOf(period: Period, now: number) {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  if (period === 'Week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  if (period === 'Month') d.setDate(1);
+  if (period === 'Year') d.setMonth(0, 1);
+  return d.getTime();
 }
 
 /** Share of house use that did not come from the grid, 0 to 1. Null when nothing was used. */
-export function selfPowered(e: RouteEnergy) {
-  const house = e['solar-house'] + e['battery-house'] + e['grid-house'];
-  return house > 0 ? 1 - e['grid-house'] / house : null;
+export function selfPowered(kwh: Energy['kwh']) {
+  const house = kwh['solar-house'] + kwh['battery-house'] + kwh['grid-house'];
+  return house > 0 ? 1 - kwh['grid-house'] / house : null;
 }

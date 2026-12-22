@@ -2,6 +2,7 @@ FROM node:24-alpine@sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d
 WORKDIR /srv
 COPY package.json package-lock.json ./
 COPY packages/contract/package.json packages/contract/
+COPY packages/reporter/package.json packages/reporter/
 COPY apps/api/package.json apps/api/
 COPY apps/simulator/package.json apps/simulator/
 COPY apps/web/package.json apps/web/

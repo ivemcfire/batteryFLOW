@@ -3,6 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "scripts": { "start": "node src/main.ts" },
-  "dependencies": { "@batteryflow/contract": "*" }
+  "scripts": {
+    "start": "node src/main.ts"
+  },
+  "dependencies": {
+    "@batteryflow/contract": "*",
+    "@batteryflow/reporter": "*"
+  }
 }

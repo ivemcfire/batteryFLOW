@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Flow } from './flow.ts';
 
 // The one definition of what a site sends and what a client reads.
 // Signs: batteryW > 0 is charging, gridW > 0 is importing.
@@ -44,10 +45,9 @@ export const IngestRequest = z.object({
 });
 export type IngestRequest = z.infer<typeof IngestRequest>;
 
-/** `previousTs` is the newest sample held before this request. The sender uses it to find and fill gaps. */
-export interface IngestResponse {
-  accepted: number;
-  previousTs: number | null;
+/** The newest sample held for the asking site. The sender fills everything after it, oldest first. */
+export interface Newest {
+  ts: number | null;
 }
 
 export interface Point {
@@ -58,6 +58,12 @@ export interface Point {
   batteryW: number;
   gridW: number;
   evW?: number;
+}
+
+/** kWh per flow since a moment. `since` is the first reading counted, null when there are none. */
+export interface Energy {
+  since: number | null;
+  kwh: Record<Flow, number>;
 }
 
 export interface SiteSummary {
