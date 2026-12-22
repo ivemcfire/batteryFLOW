@@ -7,12 +7,14 @@ ENV NODE_ENV=production
 WORKDIR /srv
 COPY package.json package-lock.json ./
 COPY packages/contract/package.json packages/contract/
+COPY packages/reporter/package.json packages/reporter/
 COPY apps/api/package.json apps/api/
 COPY apps/simulator/package.json apps/simulator/
 COPY apps/web/package.json apps/web/
-RUN npm ci --omit=dev -w packages/contract -w apps/${APP} && npm cache clean --force \
+RUN npm ci --omit=dev -w packages/contract -w packages/reporter -w apps/${APP} && npm cache clean --force \
   && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /opt/yarn*
 COPY packages/contract packages/contract
+COPY packages/reporter packages/reporter
 COPY apps/${APP}/src apps/${APP}/src
 WORKDIR /srv/apps/${APP}
 USER 1000:1000

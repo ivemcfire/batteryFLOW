@@ -18,6 +18,13 @@ env:
 jobs:
   code:
     runs-on: ubuntu-latest
+    services:
+      # The store tests run against the same database as production.
+      victoriametrics:
+        image: victoriametrics/victoria-metrics@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14 # v1.159.0
+        ports: ["8428:8428"]
+    env:
+      VICTORIA_URL: http://localhost:8428
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

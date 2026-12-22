@@ -6,7 +6,6 @@ import { TimeChart } from './TimeChart.tsx';
 import { usePoll } from './usePoll.ts';
 
 const STALE_MS = 2 * 60_000;
-const HISTORY_BUCKET_MS = 5 * 60_000;
 
 const VIEWS = { home: 'Home', energy: 'Energy', battery: 'Battery' } as const;
 type View = keyof typeof VIEWS;
@@ -60,14 +59,12 @@ export function App() {
         <>
           {view === 'home' && (
             <Home
+              base={base!}
               name={site?.name ?? 'Your system'}
               simulated={site?.simulated ?? false}
               stale={stale}
               sample={s}
-              history={history.data}
               forecast={forecast.data ?? []}
-              historyFailed={history.failed}
-              bucketMs={HISTORY_BUCKET_MS}
               now={now}
             />
           )}

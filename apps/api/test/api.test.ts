@@ -18,8 +18,10 @@ function setup() {
   });
   const send = (key: string, samples: unknown[], forecast?: unknown[]) =>
     app.inject({ method: 'POST', url: '/api/v1/ingest', headers: { authorization: `Bearer ${key}` }, payload: { samples, forecast } });
+  const newest = (key: string) =>
+    app.inject({ method: 'GET', url: '/api/v1/ingest/newest', headers: { authorization: `Bearer ${key}` } });
   const get = (url: string) => app.inject({ method: 'GET', url });
-  return { registry, send, get };
+  return { registry, send, newest, get };
 }
 
 describe('ingest', () => {
@@ -34,10 +36,13 @@ describe('ingest', () => {
     expect((await send('demo-key', [sample(NOW + 10 * MIN)])).statusCode).toBe(400);
   });
 
-  it('ignores duplicates and reports what it held before', async () => {
-    const { send } = setup();
-    expect((await send('demo-key', [sample(NOW - MIN)])).json()).toEqual({ accepted: 1, previousTs: null });
-    expect((await send('demo-key', [sample(NOW - MIN), sample(NOW)])).json()).toEqual({ accepted: 1, previousTs: NOW - MIN });
+  it('tells a site its own newest sample, and nobody else', async () => {
+    const { newest, send } = setup();
+    expect((await newest('demo-key')).json()).toEqual({ ts: null });
+    await send('demo-key', [sample(NOW - MIN)]);
+    expect((await newest('demo-key')).json()).toEqual({ ts: NOW - MIN });
+    expect((await newest('acme-key')).json()).toEqual({ ts: null });
+    expect((await newest('wrong')).statusCode).toBe(401);
   });
 
   it('accepts older samples without moving latest backwards', async () => {
@@ -90,6 +95,7 @@ describe('tenancy', () => {
     expect((await get('/api/v1/sites/factory/latest')).statusCode).toBe(404);
     expect((await get('/api/v1/sites/factory/history')).statusCode).toBe(404);
     expect((await get('/api/v1/sites/factory/forecast')).statusCode).toBe(404);
+    expect((await get(`/api/v1/sites/factory/energy?from=${NOW - MIN}`)).statusCode).toBe(404);
   });
 
   it('ignores a tenant named by the client', async () => {
@@ -101,6 +107,19 @@ describe('tenancy', () => {
   it('does not leak key hashes', async () => {
     const { get } = setup();
     expect((await get('/api/v1/sites')).body).not.toContain('keySha256');
+  });
+});
+
+describe('energy', () => {
+  it('adds up from a moment, and refuses one in the future or too long ago', async () => {
+    const { send, get } = setup();
+    await send('demo-key', Array.from({ length: 60 }, (_, i) => sample(NOW - (60 - i) * MIN)));
+    const energy = (await get(`/api/v1/sites/house/energy?from=${NOW - 60 * MIN - 1}`)).json();
+    expect(energy.since).toBe(NOW - 60 * MIN);
+    expect(energy.kwh.produced).toBeGreaterThan(0.9);
+    for (const from of [NOW + 1, NOW - 400 * 86_400_000, 'soon']) {
+      expect((await get(`/api/v1/sites/house/energy?from=${from}`)).statusCode).toBe(400);
+    }
   });
 });
 

@@ -1,86 +1,73 @@
-import type { ForecastDay, Point, Sample } from '@batteryflow/contract';
+import type { Energy, Point, Sample } from '@batteryflow/contract';
+import { FLOWS, flowPowers, type Flow } from '@batteryflow/contract/flow';
+
+/** Energy is added up from averages over this long. An unfinished one is not counted yet. */
+export const ENERGY_STEP_MS = 5 * 60_000;
 
 /** What the API needs from storage. Every call names the tenant. */
 export interface Store {
-  append(tenant: string, site: string, samples: Sample[]): { accepted: number; previousTs: number | null };
-  latest(tenant: string, site: string): Sample | null;
-  history(tenant: string, site: string, from: number, to: number, bucketMs: number): Point[];
-  setForecast(tenant: string, site: string, days: ForecastDay[]): void;
-  forecast(tenant: string, site: string): ForecastDay[];
+  /** Samples arrive oldest first. Storing one twice changes nothing. */
+  append(tenant: string, site: string, samples: Sample[]): Promise<void>;
+  latest(tenant: string, site: string): Promise<Sample | null>;
+  /** Averages over `stepMs`, each stamped with the end of its stretch. */
+  history(tenant: string, site: string, from: number, to: number, stepMs: number): Promise<Point[]>;
+  energy(tenant: string, site: string, from: number, to: number): Promise<Energy>;
 }
 
-interface Series {
-  points: Point[]; // ascending by ts, no duplicates
-  latest: Sample;
-}
-
-/** Holds a limited window in memory. A restart empties it, and sites refill it. */
+/** Holds a limited window in memory. For tests and for running without a database. */
 export class MemoryStore implements Store {
-  #series = new Map<string, Series>();
-  #forecasts = new Map<string, ForecastDay[]>();
+  #sites = new Map<string, Map<number, Sample>>();
   #retentionMs: number;
 
   constructor(retentionMs: number) {
     this.#retentionMs = retentionMs;
   }
 
-  append(tenant: string, site: string, samples: Sample[]) {
+  #samples(tenant: string, site: string) {
+    return [...(this.#sites.get(`${tenant}/${site}`)?.values() ?? [])].sort((a, b) => a.ts - b.ts);
+  }
+
+  async append(tenant: string, site: string, samples: Sample[]) {
     const key = `${tenant}/${site}`;
-    const series = this.#series.get(key);
-    const previousTs = series?.latest.ts ?? null;
-
-    const points = series?.points ?? [];
-    const seen = new Set(points.map((p) => p.ts));
-    let latest = series?.latest;
-    let accepted = 0;
-    let ordered = true;
-    for (const sample of samples) {
-      if (seen.has(sample.ts)) continue;
-      seen.add(sample.ts);
-      const { packs: _packs, ...point } = sample;
-      if (points.length > 0 && sample.ts < points[points.length - 1]!.ts) ordered = false;
-      points.push(point);
-      accepted++;
-      if (!latest || sample.ts > latest.ts) latest = sample;
-    }
-    if (!latest) return { accepted, previousTs };
-    if (!ordered) points.sort((a, b) => a.ts - b.ts);
-
-    const cutoff = latest.ts - this.#retentionMs;
-    const keepFrom = points.findIndex((p) => p.ts >= cutoff);
-    if (keepFrom > 0) points.splice(0, keepFrom);
-    this.#series.set(key, { points, latest });
-    return { accepted, previousTs };
+    const held = this.#sites.get(key) ?? new Map<number, Sample>();
+    this.#sites.set(key, held);
+    for (const s of samples) held.set(s.ts, s);
+    const newest = Math.max(...held.keys());
+    for (const ts of held.keys()) if (ts < newest - this.#retentionMs) held.delete(ts);
   }
 
-  setForecast(tenant: string, site: string, days: ForecastDay[]) {
-    this.#forecasts.set(`${tenant}/${site}`, days);
+  async latest(tenant: string, site: string) {
+    return this.#samples(tenant, site).at(-1) ?? null;
   }
 
-  forecast(tenant: string, site: string) {
-    return this.#forecasts.get(`${tenant}/${site}`) ?? [];
-  }
-
-  latest(tenant: string, site: string) {
-    return this.#series.get(`${tenant}/${site}`)?.latest ?? null;
-  }
-
-  history(tenant: string, site: string, from: number, to: number, bucketMs: number) {
-    const buckets = new Map<number, Point[]>();
-    for (const p of this.#series.get(`${tenant}/${site}`)?.points ?? []) {
-      if (p.ts < from || p.ts > to) continue;
-      const start = Math.floor(p.ts / bucketMs) * bucketMs;
-      const bucket = buckets.get(start);
-      if (bucket) bucket.push(p);
-      else buckets.set(start, [p]);
-    }
-    return [...buckets].map(([ts, points]) => {
-      const mean = (f: Exclude<keyof Point, 'ts' | 'evW'>) => points.reduce((sum, p) => sum + p[f], 0) / points.length;
-      const ev = points.flatMap((p) => p.evW ?? []);
+  async history(tenant: string, site: string, from: number, to: number, stepMs: number) {
+    const samples = this.#samples(tenant, site).filter((s) => s.ts > from && s.ts <= to);
+    const steps = Map.groupBy(samples, (s) => to - Math.floor((to - s.ts) / stepMs) * stepMs);
+    return [...steps].map(([ts, group]): Point => {
+      const ev = group.flatMap((s) => s.evW ?? []);
       return {
-        ts, soc: mean('soc'), pvW: mean('pvW'), loadW: mean('loadW'), batteryW: mean('batteryW'), gridW: mean('gridW'),
-        ...(ev.length > 0 && { evW: ev.reduce((sum, w) => sum + w, 0) / ev.length }),
+        ts,
+        soc: mean(group.map((s) => s.soc)),
+        pvW: mean(group.map((s) => s.pvW)),
+        loadW: mean(group.map((s) => s.loadW)),
+        batteryW: mean(group.map((s) => s.batteryW)),
+        gridW: mean(group.map((s) => s.gridW)),
+        ...(ev.length > 0 && { evW: mean(ev) }),
       };
     });
   }
+
+  async energy(tenant: string, site: string, from: number, to: number) {
+    const end = Math.floor(to / ENERGY_STEP_MS) * ENERGY_STEP_MS;
+    const samples = this.#samples(tenant, site).filter((s) => s.ts > from && s.ts <= end);
+    const kwh = noEnergy();
+    for (const group of Map.groupBy(samples, (s) => Math.ceil(s.ts / ENERGY_STEP_MS)).values()) {
+      const powers = group.map(flowPowers);
+      for (const flow of FLOWS) kwh[flow] += (mean(powers.map((p) => p[flow])) * ENERGY_STEP_MS) / 3.6e9;
+    }
+    return { since: samples[0]?.ts ?? null, kwh };
+  }
 }
+
+export const noEnergy = () => Object.fromEntries(FLOWS.map((f) => [f, 0])) as Record<Flow, number>;
+const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;

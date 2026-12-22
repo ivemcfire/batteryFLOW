@@ -1,4 +1,4 @@
-import type { Sample } from '@batteryflow/contract';
+import type { Sample } from './index.ts';
 
 /** Power at or below this is sensor noise, so nothing is shown as moving. */
 export const IDLE_W = 30;
@@ -14,7 +14,7 @@ export function flows({ pvW, gridW, batteryW, loadW }: Pick<Sample, 'pvW' | 'gri
   return { solar: direction(pvW), grid: direction(gridW), battery: direction(-batteryW), house: direction(-loadW) };
 }
 
-type Source = 'solar' | 'grid' | 'battery';
+export type Source = 'solar' | 'grid' | 'battery';
 
 export interface Route {
   from: Source;
@@ -44,3 +44,25 @@ export function split({ pvW, gridW, batteryW, loadW }: Pick<Sample, 'pvW' | 'gri
 
 /** The routes in use right now. */
 export const routes = (sample: Parameters<typeof split>[0]) => split(sample).filter((r) => r.w > IDLE_W);
+
+/** Every split of energy the platform keeps, in the order it is totalled. */
+export const FLOWS = [
+  'produced', 'used', 'imported', 'exported', 'charged', 'discharged', 'car',
+  'solar-house', 'solar-battery', 'solar-grid', 'battery-house', 'battery-grid', 'grid-house', 'grid-battery',
+] as const;
+export type Flow = (typeof FLOWS)[number];
+
+/** Power in each flow at one moment. Added up over time, these become the energy totals. */
+export function flowPowers(s: Pick<Sample, 'pvW' | 'gridW' | 'batteryW' | 'loadW' | 'evW'>): Record<Flow, number> {
+  const powers = {
+    produced: s.pvW,
+    used: s.loadW,
+    imported: Math.max(0, s.gridW),
+    exported: Math.max(0, -s.gridW),
+    charged: Math.max(0, s.batteryW),
+    discharged: Math.max(0, -s.batteryW),
+    car: s.evW ?? 0,
+  } as Record<Flow, number>;
+  for (const r of split(s)) powers[`${r.from}-${r.to}` as Flow] = r.w;
+  return powers;
+}
