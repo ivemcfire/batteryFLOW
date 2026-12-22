@@ -68,6 +68,7 @@ export function buildApp({ sites, store, publicTenant, now = Date.now, logger = 
     if (body.data.samples.some((s) => s.ts > now() + MAX_CLOCK_SKEW_MS)) {
       return reply.code(400).send({ error: 'sample timestamp is in the future' });
     }
+    if (body.data.forecast) store.setForecast(site.tenant, site.id, body.data.forecast);
     return store.append(site.tenant, site.id, body.data.samples);
   });
 
@@ -90,6 +91,11 @@ export function buildApp({ sites, store, publicTenant, now = Date.now, logger = 
     if (!query.success) return reply.code(400).send({ error: 'hours must be between 1 and 48' });
     const span = query.data.hours * 3_600_000;
     return store.history(site.tenant, site.id, now() - span, now(), span / 288);
+  });
+
+  app.get<{ Params: { site: string } }>('/api/v1/sites/:site/forecast', async (req, reply) => {
+    const site = readableSite(req);
+    return site ? store.forecast(site.tenant, site.id) : reply.code(404).send({ error: 'not found' });
   });
 
   return { app, registry };

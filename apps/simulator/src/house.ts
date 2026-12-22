@@ -1,6 +1,8 @@
 import type { Pack, Sample } from '@batteryflow/contract';
+import { noise } from './noise.ts';
+import { daylight } from './weather.ts';
 
-// An invented house: 8 kWp of solar and three 280 Ah packs. Not modelled on a real site.
+// An invented house: 8 kWp of solar, three 280 Ah packs and an electric car. Not modelled on a real site.
 const PACKS = 3;
 const PACK_AH = 280;
 const NOMINAL_V = 51.2;
@@ -9,12 +11,11 @@ const MIN_SOC = 20;
 const MAX_BATTERY_W = 6000;
 const UTC_OFFSET_H = 2;
 
-/** Repeatable pseudo-random value in 0..1 for a given integer. */
-function noise(n: number) {
-  let x = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
-  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
-  return ((x ^ (x >>> 16)) >>> 0) / 0xffffffff;
-}
+// The car charger is a smart load: the inverter switches it on when the battery is well charged and off when it is not.
+const EV_W = 3600;
+const EV_ON_SOC = 80;
+const EV_OFF_SOC = 65;
+const EV_DAILY_WH = 18_000; // the car is full after this much
 
 /** Noise that changes smoothly, with one independent value per `periodMs`. */
 function smooth(ts: number, periodMs: number, seed: number) {
@@ -24,11 +25,14 @@ function smooth(ts: number, periodMs: number, seed: number) {
   return noise(i + seed) * (1 - f) + noise(i + 1 + seed) * f;
 }
 
+/** Whole days since 1970 in the house's own time. */
+export const dayOf = (ts: number) => Math.floor((ts / 3_600_000 + UTC_OFFSET_H) / 24);
+
 const bump = (h: number, centre: number, width: number) => Math.exp(-(((h - centre) / width) ** 2));
 
 function solarW(ts: number, hour: number) {
   const sun = Math.max(0, Math.sin(((hour - 6.5) / 12) * Math.PI));
-  return hour < 6.5 || hour > 18.5 ? 0 : 8000 * sun ** 1.3 * (0.55 + 0.45 * smooth(ts, 25 * 60_000, 1));
+  return hour < 6.5 || hour > 18.5 ? 0 : 8000 * daylight(dayOf(ts)) * sun ** 1.3 * (0.55 + 0.45 * smooth(ts, 25 * 60_000, 1));
 }
 
 function houseW(ts: number, hour: number) {
@@ -39,10 +43,13 @@ function houseW(ts: number, hour: number) {
 export class House {
   #soc = 60;
   #ts: number;
+  #evOn = false;
+  #evDay = 0;
+  #evWh = 0;
 
-  /** Starts three days early, so the battery level has settled by `start`. */
+  /** Starts two weeks early, so even after dull days the battery level has settled by `start`. */
   constructor(start: number) {
-    this.#ts = start - 3 * 86_400_000;
+    this.#ts = start - 14 * 86_400_000;
     while (this.#ts < start - 60_000) this.sample(this.#ts + 60_000);
   }
 
@@ -52,7 +59,8 @@ export class House {
     this.#ts = ts;
     const hour = (ts / 3_600_000 + UTC_OFFSET_H) % 24;
     const pvW = Math.round(solarW(ts, hour));
-    const loadW = Math.round(houseW(ts, hour));
+    const evW = this.#carW(ts, hours);
+    const loadW = Math.round(houseW(ts, hour)) + evW;
 
     let batteryW = Math.max(-MAX_BATTERY_W, Math.min(MAX_BATTERY_W, pvW - loadW));
     if (batteryW > 0) batteryW *= Math.min(1, (100 - this.#soc) / 5); // tapers when nearly full
@@ -61,7 +69,19 @@ export class House {
     this.#soc = Math.max(0, Math.min(100, this.#soc + ((batteryW * hours) / CAPACITY_WH) * 100));
 
     const soc = round(this.#soc, 1);
-    return { ts, soc, pvW, loadW, batteryW, gridW: loadW + batteryW - pvW, packs: packs(ts, this.#soc, batteryW) };
+    return { ts, soc, pvW, loadW, batteryW, gridW: loadW + batteryW - pvW, evW, packs: packs(ts, this.#soc, batteryW) };
+  }
+
+  #carW(ts: number, hours: number) {
+    const day = dayOf(ts);
+    if (day !== this.#evDay) {
+      this.#evDay = day;
+      this.#evWh = 0; // driven since yesterday, so it can charge again
+    }
+    this.#evOn = this.#evWh < EV_DAILY_WH && this.#soc >= (this.#evOn ? EV_OFF_SOC : EV_ON_SOC);
+    if (!this.#evOn) return 0;
+    this.#evWh += EV_W * hours;
+    return EV_W - Math.round(120 * smooth(ts, 5 * 60_000, 104_729));
   }
 }
 

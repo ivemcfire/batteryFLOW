@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { IngestResponse, Sample } from '@batteryflow/contract';
-import { House } from './house.ts';
+import { dayOf, House } from './house.ts';
 import { BACKFILL_STEP_MS, INTERVAL_MS, report } from './reporter.ts';
+import { forecast } from './weather.ts';
 
 const { API_URL, SITE_KEY_FILE } = process.env;
 if (!API_URL || !SITE_KEY_FILE) throw new Error('API_URL and SITE_KEY_FILE are required');
@@ -11,7 +12,7 @@ async function send(samples: Sample[]): Promise<IngestResponse> {
   const res = await fetch(new URL('/api/v1/ingest', API_URL), {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ samples }),
+    body: JSON.stringify({ samples, forecast: forecast(dayOf(Date.now())) }),
     signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) throw new Error(`ingest returned ${res.status}: ${await res.text()}`);

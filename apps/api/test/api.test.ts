@@ -16,8 +16,8 @@ function setup() {
     publicTenant: 'demo',
     now: () => NOW,
   });
-  const send = (key: string, samples: unknown[]) =>
-    app.inject({ method: 'POST', url: '/api/v1/ingest', headers: { authorization: `Bearer ${key}` }, payload: { samples } });
+  const send = (key: string, samples: unknown[], forecast?: unknown[]) =>
+    app.inject({ method: 'POST', url: '/api/v1/ingest', headers: { authorization: `Bearer ${key}` }, payload: { samples, forecast } });
   const get = (url: string) => app.inject({ method: 'GET', url });
   return { registry, send, get };
 }
@@ -49,6 +49,39 @@ describe('ingest', () => {
   });
 });
 
+describe('car charger', () => {
+  it('averages charging power, and leaves it out for a site without a charger', async () => {
+    const { send, get } = setup();
+    await send('demo-key', [
+      sample(NOW - 60 * MIN),
+      { ...sample(NOW - 60_000), evW: 3000 },
+      { ...sample(NOW - 50_000), evW: 1000 },
+    ]);
+    const points = (await get('/api/v1/sites/house/history')).json();
+    expect(points[0]).not.toHaveProperty('evW');
+    expect(points.at(-1).evW).toBe(2000);
+  });
+});
+
+describe('forecast', () => {
+  const day = { date: '2027-01-15', condition: 'rain', highC: 8, lowC: 2, rainMm: 4.5 };
+
+  it('keeps the newest forecast, also when a later request has none', async () => {
+    const { send, get } = setup();
+    expect((await get('/api/v1/sites/house/forecast')).json()).toEqual([]);
+    await send('demo-key', [sample(NOW - MIN)], [{ ...day, highC: 5 }]);
+    await send('demo-key', [sample(NOW)], [day]);
+    await send('demo-key', [sample(NOW + 1)]);
+    expect((await get('/api/v1/sites/house/forecast')).json()).toEqual([day]);
+  });
+
+  it('refuses a condition or date it does not know', async () => {
+    const { send } = setup();
+    expect((await send('demo-key', [sample(NOW)], [{ ...day, condition: 'frogs' }])).statusCode).toBe(400);
+    expect((await send('demo-key', [sample(NOW)], [{ ...day, date: 'Friday' }])).statusCode).toBe(400);
+  });
+});
+
 describe('tenancy', () => {
   it('never shows one tenant the data of another', async () => {
     const { send, get } = setup();
@@ -56,6 +89,7 @@ describe('tenancy', () => {
     expect((await get('/api/v1/sites')).json().map((s: { id: string }) => s.id)).toEqual(['house']);
     expect((await get('/api/v1/sites/factory/latest')).statusCode).toBe(404);
     expect((await get('/api/v1/sites/factory/history')).statusCode).toBe(404);
+    expect((await get('/api/v1/sites/factory/forecast')).statusCode).toBe(404);
   });
 
   it('ignores a tenant named by the client', async () => {

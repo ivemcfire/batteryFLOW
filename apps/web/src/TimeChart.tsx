@@ -5,7 +5,7 @@ import { time } from './format.ts';
 export interface Series {
   field: 'soc' | 'pvW' | 'loadW';
   name: string;
-  slot: 1 | 2;
+  slot: 'house' | 'solar' | 'battery';
 }
 
 interface Props {
@@ -18,7 +18,7 @@ interface Props {
 }
 
 const HEIGHT = 220;
-const PAD = { top: 10, right: 12, bottom: 24, left: 52 };
+const PAD = { top: 10, right: 30, bottom: 24, left: 52 };
 const MAX_GAP_MS = 20 * 60_000;
 
 export function TimeChart({ title, points, series, max, ticks, format }: Props) {
@@ -53,7 +53,7 @@ export function TimeChart({ title, points, series, max, ticks, format }: Props) 
       .join('');
 
   const hourMs = 3_600_000;
-  const stepH = width < 480 ? 6 : 3;
+  const stepH = width < 360 ? 8 : width < 480 ? 6 : 3;
   const hours: number[] = [];
   for (let t = Math.ceil(first / hourMs) * hourMs; t <= first + span; t += hourMs) {
     if (new Date(t).getHours() % stepH === 0) hours.push(t);
@@ -78,7 +78,7 @@ export function TimeChart({ title, points, series, max, ticks, format }: Props) 
         <ul className="legend">
           {series.map((s) => (
             <li key={s.field}>
-              <span className={`key slot-${s.slot}`} />
+              <span className={`key c-${s.slot}`} />
               {s.name}
             </li>
           ))}
@@ -111,13 +111,13 @@ export function TimeChart({ title, points, series, max, ticks, format }: Props) 
             <text key={t} className="tick" x={x(t)} y={HEIGHT - 6} textAnchor="middle">{time(t)}</text>
           ))}
           {series.map((s) => (
-            <path key={s.field} className={`line slot-${s.slot}`} d={path(s.field)} />
+            <path key={s.field} className={`line c-${s.slot}`} d={path(s.field)} />
           ))}
           {point && (
             <>
               <line className="crosshair" x1={x(point.ts)} x2={x(point.ts)} y1={PAD.top} y2={HEIGHT - PAD.bottom} />
               {series.map((s) => (
-                <circle key={s.field} className={`dot slot-${s.slot}`} cx={x(point.ts)} cy={y(point[s.field])} r={4.5} />
+                <circle key={s.field} className={`dot c-${s.slot}`} cx={x(point.ts)} cy={y(point[s.field])} r={4.5} />
               ))}
             </>
           )}
@@ -127,7 +127,7 @@ export function TimeChart({ title, points, series, max, ticks, format }: Props) 
             <span>{time(point.ts)}</span>
             {series.map((s) => (
               <span key={s.field}>
-                <span className={`key slot-${s.slot}`} />
+                <span className={`key c-${s.slot}`} />
                 <strong>{format(point[s.field])}</strong> {s.name}
               </span>
             ))}
