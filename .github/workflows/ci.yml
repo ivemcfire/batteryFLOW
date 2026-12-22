@@ -18,11 +18,6 @@ env:
 jobs:
   code:
     runs-on: ubuntu-latest
-    services:
-      # The store tests run against the same database as production.
-      victoriametrics:
-        image: victoriametrics/victoria-metrics@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14 # v1.159.0
-        ports: ["8428:8428"]
     env:
       VICTORIA_URL: http://localhost:8428
     steps:
@@ -32,6 +27,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The store tests run against the image and retention that the chart deploys.
+      - name: start the database
+        run: |
+          value() { yq ".victoriametrics.$1" charts/batteryflow/values.yaml; }
+          docker run -d -p 8428:8428 "$(value image)" -retentionPeriod="$(value retention)" -dedup.minScrapeInterval=1ms
+          curl -sf --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8428/health
       - run: npm run check
 
   chart:
