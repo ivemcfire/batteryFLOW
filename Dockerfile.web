@@ -5,6 +5,7 @@ COPY packages/contract/package.json packages/contract/
 COPY packages/reporter/package.json packages/reporter/
 COPY apps/api/package.json apps/api/
 COPY apps/simulator/package.json apps/simulator/
+COPY apps/edge/package.json apps/edge/
 COPY apps/web/package.json apps/web/
 RUN npm ci -w packages/contract -w apps/web
 COPY packages/contract packages/contract

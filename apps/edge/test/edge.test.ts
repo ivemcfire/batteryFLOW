@@ -1,0 +1,94 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Config, entitiesOf } from '../src/config.ts';
+import { HomeAssistant } from '../src/home-assistant.ts';
+import { replay, Site, toForecast, toSample } from '../src/site.ts';
+
+const T = 1_800_000_000_000;
+const MIN = 60_000;
+const pack = (n: number) => ({
+  id: `pack-${n}`, soc: `s.p${n}_soc`, capacityAh: `s.p${n}_ah`, voltage: `s.p${n}_v`, current: `s.p${n}_a`,
+  tempC: `s.p${n}_t`, cellMinV: `s.p${n}_min`, cellMaxV: `s.p${n}_max`,
+});
+const config = Config.parse({
+  homeAssistantUrl: 'http://ha.test',
+  site: { soc: 's.soc', pvW: 's.pv', loadW: 's.load', batteryW: { entity: 's.battery', scale: -1 }, gridW: 's.grid' },
+  packs: [pack(1), pack(2)],
+  forecast: 's.weather',
+});
+const packStates = (n: number) => ({
+  [`s.p${n}_soc`]: '80', [`s.p${n}_ah`]: '287', [`s.p${n}_v`]: '53.1', [`s.p${n}_a`]: '-2', [`s.p${n}_t`]: '14',
+  [`s.p${n}_min`]: '3.31', [`s.p${n}_max`]: '3.32',
+});
+const states: Record<string, string> = {
+  's.soc': '76.4', 's.pv': '363', 's.load': '990.0', 's.battery': '806', 's.grid': '0.0', ...packStates(1), ...packStates(2),
+};
+const sampleOf = (s: Record<string, string>) => toSample(config, T, (e) => s[e]);
+
+describe('sample', () => {
+  it('turns states into the contract, with the battery sign the right way round', () => {
+    expect(sampleOf(states)).toMatchObject({ ts: T, soc: 76.4, pvW: 363, loadW: 990, batteryW: -806, gridW: 0 });
+    expect(sampleOf(states)?.packs.map((p) => p.id)).toEqual(['pack-1', 'pack-2']);
+    expect(sampleOf(states)).not.toHaveProperty('evW');
+  });
+
+  it.each(['unavailable', 'unknown', ''])('sends nothing rather than a made-up figure when one is "%s"', (state) => {
+    expect(sampleOf({ ...states, 's.soc': state })).toBeNull();
+  });
+
+  it('leaves out only the pack that is unreachable', () => {
+    expect(sampleOf({ ...states, 's.p1_v': 'unavailable' })?.packs.map((p) => p.id)).toEqual(['pack-2']);
+  });
+
+  it('takes a few watts below zero as zero', () => expect(sampleOf({ ...states, 's.pv': '-4' })?.pvW).toBe(0));
+});
+
+describe('replay', () => {
+  it('carries each state forward, and leaves a gap where the inverter was unreachable', () => {
+    const history = new Map(Object.entries(states).map(([e, state]) => [e, [{ ts: T, state }]]));
+    history.set('s.pv', [
+      { ts: T, state: '100' }, { ts: T + 2.5 * MIN, state: '200' },
+      { ts: T + 4.5 * MIN, state: 'unavailable' }, { ts: T + 6.5 * MIN, state: '300' },
+    ]);
+    const samples = replay(config, history, T, T + 9 * MIN);
+    expect(samples.map((s) => [(s.ts - T) / MIN, s.pvW])).toEqual([[1, 100], [2, 100], [3, 200], [4, 200], [7, 300], [8, 300]]);
+  });
+});
+
+describe('forecast', () => {
+  const day = { datetime: '2026-12-22T00:00:00+0200', condition: 'rainy', temperature: 12, templow: 5, precipitation: 1.19 };
+  const weather = (forecast: unknown) => toForecast({ entity_id: 's.weather', state: 'ok', attributes: { forecast } });
+  it('is translated, without the days that miss something', () => {
+    expect(weather([day, { ...day, templow: null }, { ...day, condition: 'new' }]))
+      .toEqual([{ date: '2026-12-22', condition: 'rain', highC: 12, lowC: 5, rainMm: 1.19 }]);
+  });
+  it('is empty when there is none', () => {
+    expect(weather(undefined)).toEqual([]);
+    expect(toForecast(undefined)).toEqual([]);
+  });
+});
+
+describe('Home Assistant', () => {
+  const server = createServer();
+  afterEach(() => { server.close(); });
+
+  it('is only ever asked with GET', async () => {
+    const seen: string[] = [];
+    server.on('request', (req, res) => {
+      seen.push(`${req.method} ${new URL(req.url!, 'http://x').pathname.split('/').slice(0, 4).join('/')}`);
+      const rows = Object.entries(states).map(([entity_id, state]) => ({ entity_id, state, attributes: {}, last_changed: new Date(T).toISOString() }));
+      res.end(JSON.stringify(req.url!.startsWith('/api/states') ? rows : rows.map((r) => [r])));
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const ha = new HomeAssistant(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, 'token');
+    const site = new Site(config, ha, () => T);
+    expect((await site.live())?.soc).toBe(76.4);
+    const past = [];
+    for await (const samples of site.past(T, T + 7 * 60 * MIN)) past.push(...samples);
+    expect(past).toHaveLength(419);
+    expect(seen).toEqual(['GET /api/states', 'GET /api/history/period', 'GET /api/history/period']);
+  });
+
+  it('is asked for each entity once', () => expect(entitiesOf(config)).toHaveLength(5 + 14));
+});

@@ -1,0 +1,8 @@
+{
+  "name": "@batteryflow/edge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node src/main.ts" },
+  "dependencies": { "@batteryflow/contract": "*", "@batteryflow/reporter": "*", "zod": "^4.6.7" }
+}
