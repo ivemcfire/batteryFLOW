@@ -131,8 +131,8 @@ function userFrom(claims: oidc.IDToken): Omit<User, 'expiresAt'> {
 
 // Not the whole error: it can carry the token.
 const reason = (err: unknown) => {
-  const { message, code } = err as { message?: string; code?: string };
-  return { reason: message, code };
+  const { message, code, cause } = err as { message?: string; code?: string; cause?: { code?: string } };
+  return { reason: message, code: code ?? cause?.code };
 };
 
 /** For the two addresses that a person opens rather than the page's own code. */
