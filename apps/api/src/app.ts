@@ -2,6 +2,8 @@ import { IngestRequest, type Energy, type ForecastDay, type Newest, type SiteSum
 import Fastify, { type FastifyRequest } from 'fastify';
 import { Gauge, Histogram, Registry, collectDefaultMetrics } from '@prometheus-io/client';
 import { z } from 'zod';
+import { addLogin } from './login.ts';
+import type { LoginConfig } from './login-config.ts';
 import { hashKey, type Site } from './sites.ts';
 import { ENERGY_STEP_MS, type Store } from './store.ts';
 
@@ -14,16 +16,23 @@ export interface AppOptions {
   sites: Site[];
   store: Store;
   /**
-   * Tenants anyone who reaches this server may read, until login exists (phase 4). Never taken from the request.
+   * Tenants anyone who reaches this server may read, signed in or not. Never taken from the request.
    * On a public address this must be the demo only.
    */
   publicTenants: string[];
+  /** Left out: nobody can sign in, and only the public tenants are readable. */
+  login?: LoginConfig;
   now?: () => number;
   logger?: boolean;
 }
 
-export function buildApp({ sites, store, publicTenants, now = Date.now, logger = false }: AppOptions) {
+export function buildApp({ sites, store, publicTenants, login, now = Date.now, logger = false }: AppOptions) {
   const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024 });
+  // Kept so that a test can walk every route there is, also ones added later.
+  const routes: { method: string; url: string }[] = [];
+  app.addHook('onRoute', ({ method, url }) => {
+    for (const m of [method].flat()) routes.push({ method: m, url });
+  });
   const siteByKey = new Map(sites.map((s) => [s.keySha256, s]));
 
   const registry = new Registry();
@@ -54,8 +63,11 @@ export function buildApp({ sites, store, publicTenants, now = Date.now, logger =
     );
   });
 
+  const userOf = addLogin(app, login, now);
+
   // The one place that decides whose data a reader sees.
-  const mayRead = (_req: FastifyRequest, site: Site) => publicTenants.includes(site.tenant);
+  const mayRead = (req: FastifyRequest, site: Site) =>
+    publicTenants.includes(site.tenant) || (userOf(req)?.tenants.includes(site.tenant) ?? false);
   const readableSite = (req: FastifyRequest<{ Params: { site: string } }>) => {
     return sites.find((s) => s.id === req.params.site && mayRead(req, s));
   };
@@ -139,5 +151,5 @@ export function buildApp({ sites, store, publicTenants, now = Date.now, logger =
     return site ? (forecasts.get(site) ?? []) : reply.code(404).send({ error: 'not found' });
   });
 
-  return { app, registry };
+  return { app, registry, routes };
 }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { buildApp } from './app.ts';
+import { loginConfig } from './login-config.ts';
 import { parseSites } from './sites.ts';
 import { MemoryStore } from './store.ts';
 import { VictoriaStore } from './victoria.ts';
@@ -15,6 +16,7 @@ const { app, registry } = buildApp({
   sites: parseSites(readFileSync(sitesFile, 'utf8')),
   store: VICTORIA_URL ? new VictoriaStore(VICTORIA_URL) : new MemoryStore(48 * 3_600_000),
   publicTenants: (process.env.PUBLIC_TENANTS ?? 'demo').split(','),
+  login: loginConfig(process.env),
   logger: true,
 });
 

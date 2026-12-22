@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
-const slug = z.string().regex(/^[a-z0-9-]{1,32}$/);
+export const slug = z.string().regex(/^[a-z0-9-]{1,32}$/);
 const Site = z.object({
   tenant: slug,
   id: slug,

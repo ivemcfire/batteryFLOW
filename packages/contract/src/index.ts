@@ -66,6 +66,12 @@ export interface Energy {
   kwh: Record<Flow, number>;
 }
 
+/** Who the page is talking for. */
+export interface Me {
+  loginEnabled: boolean;
+  user: { name: string } | null;
+}
+
 export interface SiteSummary {
   id: string;
   name: string;
