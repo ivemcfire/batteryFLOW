@@ -124,10 +124,15 @@ summary { cursor: pointer; }
 .stop-low { stop-color: var(--cool); }
 nav { order: -1; display: flex; gap: 4px; }
 header { order: -2; }
+.bar { order: -1; display: flex; justify-content: space-between; align-items: center; gap: 16px; min-width: 0; }
+.account { display: flex; align-items: center; gap: 12px; margin-left: auto; min-width: 0; font-size: 0.875rem; }
+.account .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.account a, .account button { flex: none; padding: 6px 14px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-weight: 500; text-decoration: none; cursor: pointer; }
 nav a { padding: 8px 16px; border-radius: 8px; color: var(--text-2); text-decoration: none; font-weight: 500; }
 nav a[aria-current] { background: var(--surface); color: var(--text); }
 @media (max-width: 700px) {
   main { padding-bottom: 88px; }
+  .bar { order: -3; }
   .home { grid-template-columns: minmax(0, 1fr); }
   .panel, .weather { padding: 16px; }
   nav { position: fixed; inset: auto 0 0; padding: 8px 16px; background: var(--surface); border-top: 1px solid var(--rule); z-index: 1; }

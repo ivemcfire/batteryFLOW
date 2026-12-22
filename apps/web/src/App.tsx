@@ -1,5 +1,6 @@
-import type { ForecastDay, Point, Sample, SiteSummary } from '@batteryflow/contract';
+import type { ForecastDay, Me, Point, Sample, SiteSummary } from '@batteryflow/contract';
 import { useEffect, useState } from 'react';
+import { Account } from './Account.tsx';
 import { Home } from './Home.tsx';
 import { kw, percent, time } from './format.ts';
 import { TimeChart } from './TimeChart.tsx';
@@ -16,6 +17,7 @@ const viewFromHash = (): View => {
 
 export function App() {
   const sites = usePoll<SiteSummary[]>('/api/v1/sites', 60_000);
+  const me = usePoll<Me>('/api/v1/me', 60_000).data;
   const [chosen, choose] = useState(() => localStorage.getItem('site'));
   const site = sites.data?.find((s) => s.id === chosen) ?? sites.data?.[0];
   const title = sites.data && sites.data.length > 1 ? (
@@ -45,6 +47,17 @@ export function App() {
   const s = latest.data;
   const stale = s !== null && now - s.ts > STALE_MS;
 
+  const nav = (
+    <nav aria-label="Sections">
+      {(Object.keys(VIEWS) as View[]).map((v) => (
+        <a key={v} href={`#${v}`} aria-current={v === view ? 'page' : undefined}>{VIEWS[v]}</a>
+      ))}
+    </nav>
+  );
+  const nothing = sites.data?.length === 0
+    ? me?.loginEnabled && !me.user ? 'Sign in to see your house.' : 'There is no house to show.'
+    : latest.failed || sites.failed ? 'The system cannot be reached. Retrying.' : 'Loading…';
+
   return (
     <main>
       {/* The Home panel carries its own heading. */}
@@ -58,7 +71,7 @@ export function App() {
         </header>
       )}
 
-      {!s && <p className="card">{latest.failed || sites.failed ? 'The system cannot be reached. Retrying.' : 'Loading…'}</p>}
+      {!s && <p className="card">{nothing}</p>}
       {stale && <p className="notice" role="alert">⚠ No new data since {time(s.ts)}. The figures below are the last ones received.</p>}
 
       {s && (
@@ -82,11 +95,7 @@ export function App() {
           <p className="note">Last reading {time(s.ts)}</p>
         </>
       )}
-      <nav aria-label="Sections">
-        {(Object.keys(VIEWS) as View[]).map((v) => (
-          <a key={v} href={`#${v}`} aria-current={v === view ? 'page' : undefined}>{VIEWS[v]}</a>
-        ))}
-      </nav>
+      {me?.loginEnabled ? <div className="bar">{nav}<Account user={me.user} /></div> : nav}
     </main>
   );
 }
