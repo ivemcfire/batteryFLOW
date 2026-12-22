@@ -25,6 +25,9 @@ spec:
             {{- with .Values.oidc }}
             {{- if .issuer }}
             - {name: OIDC_ISSUER, value: {{ .issuer | quote }}}
+            {{- with .internalUrl }}
+            - {name: OIDC_INTERNAL_URL, value: {{ . | quote }}}
+            {{- end }}
             - {name: OIDC_CLIENT_ID, value: {{ required "oidc.clientId is required" .clientId | quote }}}
             - {name: OIDC_CLIENT_SECRET_FILE, value: /etc/batteryflow-login/client-secret}
             - {name: SESSION_KEY_FILE, value: /etc/batteryflow-login/session-key}

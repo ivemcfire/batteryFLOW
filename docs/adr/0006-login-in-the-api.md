@@ -19,6 +19,10 @@ and for this host only. There is no session table to run, back up or lose, and a
 **When the provider is down** the API still starts and serves. Whoever is signed in stays so, and new
 logins get a 503 until it is back.
 
+**One issuer, two ways to it.** Browsers use the provider's public address, which may be guarded by a proxy
+that would turn the API away. The API can be given an address inside the cluster for its own requests. The
+issuer stays the public one, and tokens are checked against it either way.
+
 **Cost.** The server cannot take a session back. Removing someone from a group takes effect at their next
 login, 12 hours at most, and a copied cookie works that long even after signing out. Changing the session
 key ends every session at once. Signing out here does not sign out of the identity provider.

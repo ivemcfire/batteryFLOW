@@ -17,6 +17,9 @@ publicTenants: [demo]
 # `groups` claim in them: the group `batteryflow:<tenant>` lets its members read that tenant's houses.
 oidc:
   issuer: ""
+  # Optional: where the API itself reaches the provider, such as http://idp.idp.svc.cluster.local. Browsers and
+  # tokens keep using the issuer.
+  internalUrl: ""
   clientId: ""
   # Secret with two keys: `client-secret`, and `session-key` (at least 32 random characters).
   # Changing the session key signs everyone out. The API reads both when it starts.

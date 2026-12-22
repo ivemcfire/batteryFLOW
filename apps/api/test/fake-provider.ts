@@ -14,6 +14,9 @@ export async function startProvider(redirectUri: string, port = 0) {
   const codes = new Map<string, URLSearchParams>();
   const provider = {
     issuer: '',
+    /** Where it really listens; the issuer may be another, public name. */
+    url: '',
+    forwardedHosts: [] as unknown[],
     person: { sub: 'nobody' } as Person,
     /** Claims to get wrong on purpose. */
     override: {} as Record<string, unknown>,
@@ -31,6 +34,7 @@ export async function startProvider(redirectUri: string, port = 0) {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, provider.issuer);
+    provider.forwardedHosts.push(req.headers['x-forwarded-host']);
     const json = (status: number, body: unknown) =>
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
@@ -73,6 +77,6 @@ export async function startProvider(redirectUri: string, port = 0) {
     return json(404, {});
   });
   await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
-  provider.issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  provider.issuer = provider.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return provider;
 }
