@@ -27,6 +27,30 @@ flowchart LR
 | `apps/web` | The page |
 | `charts/batteryflow` | Helm chart: non-root, read-only filesystem, default-deny network policies |
 
+## What a house pays
+
+A site in `sites.json` may carry a `tariff`. Without one the page shows energy and no money. For the demo, with
+invented prices:
+
+```json
+"tariff": {
+  "currency": "EUR", "timeZone": "Europe/Berlin",
+  "day": 0.31, "night": 0.19, "export": 0.08,
+  "nightHours": [
+    { "from": "22:00", "to": "06:00", "months": [1, 2, 3, 10, 11, 12] },
+    { "from": "23:00", "to": "07:00", "months": [4, 5, 6, 7, 8, 9] }
+  ]
+}
+```
+
+Prices are per kWh. `months` can be left out when the night hours are the same all year.
+
+- **Saved** = what the house used at the price of that hour, less import at the price of that hour, plus export.
+- **Night charging** = what grid energy stored in the battery was worth when it came out, less what it cost going
+  in. The battery cannot tell its contents apart, so the grid's share of what comes out is taken to be its share of
+  what went in over the same period. Energy still in the battery counts as a cost until it is used.
+- **Solar** = the rest, which includes what the inverter itself uses.
+
 ## From commit to cluster
 
 1. A pull request runs type checks, tests, chart validation, and secret and vulnerability scans.

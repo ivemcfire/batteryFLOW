@@ -5,7 +5,7 @@ images:
   web: ""
   simulator: ""
 
-# Secret with two keys: `sites.json` (the API's site list, holding key hashes only)
+# Secret with two keys: `sites.json` (the API's site list, holding key hashes and optional tariffs, see the README)
 # and `demo-site-key` (the simulator's own key).
 existingSecret: batteryflow
 

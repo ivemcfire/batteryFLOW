@@ -12,8 +12,9 @@ export const Pack = z.object({
   voltage: z.number().min(0).max(100),
   current: z.number(),
   tempC: z.number().min(-50).max(120),
-  cellMinV: z.number().min(0).max(5),
-  cellMaxV: z.number().min(0).max(5),
+  // Left out by a pack that does not tell its cells apart.
+  cellMinV: z.number().min(0).max(5).optional(),
+  cellMaxV: z.number().min(0).max(5).optional(),
 });
 export type Pack = z.infer<typeof Pack>;
 
@@ -64,6 +65,22 @@ export interface Point {
 export interface Energy {
   since: number | null;
   kwh: Record<Flow, number>;
+}
+
+/** Energy to and from the grid in one period, and what it was worth in the currency of the site. */
+export interface PeriodCosts {
+  importedKwh: number;
+  exportedKwh: number;
+  /** Null for a site without a tariff. `solar` and `stored` add up to `saved`, and each can be negative. */
+  money: { cost: number; income: number; solar: number; stored: number; saved: number } | null;
+}
+
+export interface Costs {
+  currency: string | null;
+  /** The first reading there is, null when there are none. */
+  since: number | null;
+  /** In the order they were asked for. */
+  periods: PeriodCosts[];
 }
 
 /** Who the page is talking for. */

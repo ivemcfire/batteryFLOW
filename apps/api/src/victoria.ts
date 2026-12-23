@@ -1,6 +1,6 @@
 import { Sample, type Pack, type Point } from '@batteryflow/contract';
 import { FLOWS, flowPowers, type Flow } from '@batteryflow/contract/flow';
-import { ENERGY_STEP_MS, noEnergy, type Store } from './store.ts';
+import { ENERGY_STEP_MS, noEnergy, type Store, type TakeStep } from './store.ts';
 
 // Field in the contract -> metric name. One time series per site, and per pack for the second list.
 const SITE = {
@@ -61,7 +61,9 @@ export class VictoriaStore implements Store {
     };
     for (const s of samples) {
       for (const field of keys(SITE)) if (s[field] !== undefined) add(s.ts, s[field], SITE[field]);
-      for (const p of s.packs) for (const field of keys(PACK)) add(s.ts, p[field], PACK[field], { pack: p.id });
+      for (const p of s.packs) {
+        for (const field of keys(PACK)) if (p[field] !== undefined) add(s.ts, p[field], PACK[field], { pack: p.id });
+      }
       const powers = flowPowers(s);
       for (const flow of FLOWS) add(s.ts, powers[flow], FLOW, { flow });
     }
@@ -148,6 +150,21 @@ export class VictoriaStore implements Store {
     return { since: first ? Math.round(Number(first.value![1]) * 1000) : null, kwh };
   }
 
+  async steps(tenant: string, site: string, from: number, to: number, flows: readonly Flow[], take: TakeStep) {
+    const step = `${ENERGY_STEP_MS}ms`;
+    const rows = await this.#call<Series[]>('/api/v1/query_range', new URLSearchParams({
+      query: `avg_over_time(${select(tenant, site, FLOW, flows)}[${step}])`,
+      start: seconds(from + ENERGY_STEP_MS),
+      end: seconds(to),
+      step,
+      nocache: '1',
+      latency_offset: '1ms',
+    }));
+    for (const { metric, values } of rows) {
+      for (const [time, value] of values!) take(metric.flow as Flow, Math.round(time * 1000), Number(value));
+    }
+  }
+
   #query(query: string, at: number) {
     return this.#call<Series[]>('/api/v1/query', new URLSearchParams({ query, time: seconds(at), nocache: '1', latency_offset: '1ms' }));
   }
@@ -163,7 +180,7 @@ export class VictoriaStore implements Store {
 const seconds = (ms: number) => String(ms / 1000);
 
 // Tenant and site ids come from the server's own site list and match [a-z0-9-], so they cannot break out of the quotes.
-function select(tenant: string, site: string, names: string | string[]) {
+function select(tenant: string, site: string, names: string | string[], flows?: readonly Flow[]) {
   const name = Array.isArray(names) ? `__name__=~"${names.join('|')}"` : `__name__="${names}"`;
-  return `{${name},tenant="${tenant}",site="${site}"}`;
+  return `{${name},tenant="${tenant}",site="${site}"${flows ? `,flow=~"${flows.join('|')}"` : ''}}`;
 }

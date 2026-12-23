@@ -69,9 +69,10 @@ th:first-child { text-align: left; padding-left: 0; }
 tbody th { font-weight: 500; }
 summary { cursor: pointer; }
 .home { display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
-.panel, .weather { padding: 20px; }
+.side { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.panel, .side .card { padding: 20px; }
 @media (prefers-color-scheme: dark) {
-  .panel, .weather { --surface: #222327; --rule: #393a40; }
+  .panel, .side .card { --surface: #222327; --rule: #393a40; }
   .panel { --surface: #30333c; --rule: #484c57; --text-2: #b4b7bf; --ev: #c063c8; }
 }
 .head { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: 16px; }
@@ -126,6 +127,23 @@ summary { cursor: pointer; }
 .between { fill: url(#temperatures); fill-opacity: 0.22; }
 .stop-high { stop-color: var(--warm); }
 .stop-low { stop-color: var(--cool); }
+.costs table { table-layout: fixed; font: 1.0625rem/1.35 Roboto, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.costs th, .costs td { padding: 9px 0; font-weight: 400; }
+.costs th:first-child { width: 62px; }
+.costs thead th { padding-top: 0; font-size: 0.875rem; }
+.costs .eyebrow { font: 600 0.75rem system-ui, sans-serif; }
+.costs td small { display: block; font-size: 0.875rem; color: var(--text-2); }
+.costs th small { display: block; font-size: 0.875rem; color: var(--text-2); }
+.costs .solar td, .costs .solar th { border-top-color: var(--text-2); }
+.costs .stored td, .costs .stored th { border-top: 0; padding-top: 0; }
+.costs .saved td { font-size: 1.125rem; letter-spacing: -0.01em; }
+.glyph { display: inline-block; width: 22px; height: 22px; vertical-align: -5px; fill: var(--c); fill-rule: evenodd; }
+.glyph.way { width: 16px; margin-left: 5px; fill: none; stroke: var(--c); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.glyph.small { width: 15px; margin-left: 4px; }
+.costs .note { margin-top: 4px; }
+.pack-line { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 14px 6px; font-family: Roboto, system-ui, sans-serif; font-variant-numeric: tabular-nums; text-align: center; line-height: 1.35; }
+.pack-line span { display: block; font-size: 0.875rem; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-line b { display: block; font-size: 1.25rem; font-weight: 400; }
 nav { order: -1; display: flex; gap: 4px; }
 header { order: -2; }
 .bar { order: -1; display: flex; justify-content: space-between; align-items: center; gap: 16px; min-width: 0; }
@@ -138,7 +156,7 @@ nav a[aria-current] { background: var(--surface); color: var(--text); }
   main { padding-bottom: 88px; }
   .bar { order: -3; }
   .home { grid-template-columns: minmax(0, 1fr); }
-  .panel, .weather { padding: 16px; }
+  .panel, .side .card { padding: 16px; }
   nav { position: fixed; inset: auto 0 0; padding: 8px 16px; background: var(--surface); border-top: 1px solid var(--rule); z-index: 1; }
   nav a { flex: 1; text-align: center; }
   nav a[aria-current] { background: var(--page); }

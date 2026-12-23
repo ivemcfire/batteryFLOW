@@ -17,8 +17,14 @@ export function toSample(config: Config, ts: number, lookup: Lookup): Sample | n
     return Number.isFinite(value) ? value : null;
   };
   const { soc, pvW, loadW, batteryW, gridW, evW } = config.site;
-  const packs = config.packs.map(({ id, ...fields }) =>
-    ({ id, ...Object.fromEntries(Object.entries(fields).map(([k, r]) => [k, read(r)])) }) as Pack);
+  // Without its cell voltages a pack is still worth showing. Without anything else it is left out.
+  const packs = config.packs.map(({ id, cellMinV, cellMaxV, ...fields }) => {
+    const cells = Object.entries({ cellMinV, cellMaxV }).flatMap(([k, r]) => {
+      const value = r ? read(r) : null;
+      return value === null ? [] : [[k, value]];
+    });
+    return { id, ...Object.fromEntries([...Object.entries(fields).map(([k, r]) => [k, read(r)]), ...cells]) } as Pack;
+  });
   const ev = evW && read(evW); // stays 0 for a charger without an entity
   const pv = read(pvW);
   const load = read(loadW);

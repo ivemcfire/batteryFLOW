@@ -2,6 +2,8 @@ import type { Energy, ForecastDay, Sample } from '@batteryflow/contract';
 import { useState, type ReactNode } from 'react';
 import { PERIODS, startOf, type Period } from './energy.ts';
 import { time } from './format.ts';
+import { CostCard } from './CostCard.tsx';
+import { PackLine } from './PackLine.tsx';
 import { PowerFlow } from './PowerFlow.tsx';
 import { usePoll } from './usePoll.ts';
 import { upcoming, Weather } from './Weather.tsx';
@@ -22,7 +24,7 @@ interface Props {
   now: number;
 }
 
-/** The power flow with live figures and the totals for a period, and the weather ahead. */
+/** The power flow with live figures and the totals for a period, the weather ahead, costs and packs. */
 export function Home({ base, title, simulated, stale, sample: s, forecast, now }: Props) {
   const [period, setPeriod] = useState<Period>('Today');
   const from = startOf(period, now);
@@ -60,7 +62,11 @@ export function Home({ base, title, simulated, stale, sample: s, forecast, now }
 
         <PowerFlow sample={s} energy={counted && counted.kwh} />
       </section>
-      <Weather days={upcoming(forecast, now)} now={now} />
+      <div className="side">
+        <Weather days={upcoming(forecast, now)} now={now} />
+        <CostCard base={base} now={now} />
+        <PackLine packs={s.packs} />
+      </div>
     </div>
   );
 }

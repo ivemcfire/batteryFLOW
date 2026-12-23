@@ -16,7 +16,8 @@ export const Config = z.object({
   packs: z
     .array(z.object({
       id: z.string(),
-      soc: Reading, capacityAh: Reading, voltage: Reading, current: Reading, tempC: Reading, cellMinV: Reading, cellMaxV: Reading,
+      soc: Reading, capacityAh: Reading, voltage: Reading, current: Reading, tempC: Reading,
+      cellMinV: Reading.optional(), cellMaxV: Reading.optional(),
     }))
     .default([]),
   /** An entity with a daily `forecast` attribute. */
