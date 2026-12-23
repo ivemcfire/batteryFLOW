@@ -26,7 +26,7 @@ describe('cost card', () => {
   const costs = (more: Partial<Costs> = {}): Costs => ({
     currency: 'EUR', since: START, periods: [1, 2, 3, 1400.4].map((v) => ({ importedKwh: v, exportedKwh: 0, money })), ...more,
   });
-  const draw = (c: Costs) => renderToStaticMarkup(<CostTable costs={c} yearStart={START} />);
+  const draw = (c: Costs, simulated = false) => renderToStaticMarkup(<CostTable costs={c} yearStart={START} simulated={simulated} />);
 
   it('has a column for each period and five rows, all named for screen readers', () => {
     const html = draw(costs());
@@ -35,6 +35,10 @@ describe('cost card', () => {
     expect(html).toContain('<td>1.0<small>€1.20</small></td>');
     expect(html).toContain('<td>1,400<small>');
     expect(html).not.toContain('Since');
+  });
+
+  it('calls the first period of a simulated site a day, as it is not today', () => {
+    expect([...draw(costs(), true).matchAll(/scope="col">([^<]*)/g)].map((m) => m[1])).toEqual(['Day', 'Week', 'Month', 'Year']);
   });
 
   it('shows energy only without a tariff', () => {

@@ -1,7 +1,7 @@
 import { FLOWS } from '@batteryflow/contract/flow';
 import type { Energy } from '@batteryflow/contract';
 import { describe, expect, it } from 'vitest';
-import { solarShare, startOf } from '../src/energy.ts';
+import { labelOf, PERIODS, periodStart, solarShare, startOf } from '../src/energy.ts';
 
 describe('periods', () => {
   const at = (...date: [number, number, number, number?]) => new Date(...date).getTime();
@@ -16,6 +16,30 @@ describe('periods', () => {
 
   it('keep a Sunday in the week that began six days earlier', () => {
     expect(startOf('Week', at(2026, 5, 14, 23))).toBe(at(2026, 5, 8));
+  });
+});
+
+describe('periods of a simulated site', () => {
+  const DAY = 86_400_000;
+  const newYear = new Date(2027, 0, 1, 0, 7).getTime();
+
+  it('are the last 24 hours, 7, 30 and 365 days', () => {
+    const quarter = new Date(2027, 0, 1).getTime();
+    expect(PERIODS.map((p) => quarter - periodStart(p, newYear, true))).toEqual([DAY, 7 * DAY, 30 * DAY, 365 * DAY]);
+  });
+
+  it('are the same for everyone within a quarter of an hour', () => {
+    const starts = Array.from({ length: 60 }, (_, i) => periodStart('Today', newYear + i * 60_000, true));
+    expect(new Set(starts).size).toBe(5);
+    for (const s of starts) expect(s % (15 * 60_000)).toBe(0);
+  });
+
+  it('leave those of a real site by the calendar, with their names', () => {
+    for (const p of PERIODS) {
+      expect(periodStart(p, newYear, false)).toBe(startOf(p, newYear));
+      expect(labelOf(p, false)).toBe(p);
+    }
+    expect(PERIODS.map((p) => labelOf(p, true))).toEqual(['Day', 'Week', 'Month', 'Year']);
   });
 });
 

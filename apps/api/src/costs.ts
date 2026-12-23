@@ -8,6 +8,8 @@ const DAY_MS = 86_400_000;
 const STEPS = DAY_MS / ENERGY_STEP_MS;
 /** Clocks change on a multiple of this, so within one the price has no reason to be looked up twice. */
 const QUARTER = 3;
+/** How far back the costs of a simulated site go. */
+const ROLLING_DAYS = 366;
 /** Days asked for at once: more would need more memory than the database gets. */
 const PIECE = 30;
 /** The last samples of a day may still be on their way when it ends. */
@@ -98,8 +100,9 @@ const round = (v: number) => Math.round(v * 1e4) / 1e4 + 0;
 /**
  * The first day any reader can need: January 1st of the year it still is somewhere, and the week around it. In
  * January further back, to know what is in the battery and what storing loses.
+ * The page of a simulated site looks back 365 days from now instead, and rounds that down.
  */
-export const firstDay = (now: number) => Math.min(
+export const firstDay = (now: number, simulated = false) => simulated ? Math.floor(now / DAY_MS - ROLLING_DAYS) * DAY_MS : Math.min(
   Date.UTC(new Date(now - DAY_MS / 2).getUTCFullYear(), 0, 1) - 8 * DAY_MS,
   Math.floor(now / DAY_MS - 40) * DAY_MS,
 );
@@ -136,7 +139,7 @@ export class Ledger {
   async days(): Promise<Day[]> {
     const now = this.#now();
     const end = Math.floor(now / ENERGY_STEP_MS) * ENERGY_STEP_MS;
-    let start = firstDay(now);
+    let start = firstDay(now, this.#site.simulated);
     for (const old of this.#closed.keys()) if (old < start) this.#closed.delete(old);
     const days: Day[] = [];
     while (start < end) {

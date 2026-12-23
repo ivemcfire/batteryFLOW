@@ -1,6 +1,6 @@
 import type { Costs, PeriodCosts } from '@batteryflow/contract';
 import type { ReactNode } from 'react';
-import { PERIODS, startOf } from './energy.ts';
+import { labelOf, PERIODS, periodStart } from './energy.ts';
 import { ARROWS, ICONS } from './icons.tsx';
 import { usePoll } from './usePoll.ts';
 
@@ -34,13 +34,15 @@ const Glyph = ({ className = '', size = 24, children }: { className?: string; si
   <svg className={`glyph ${className}`} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">{children}</svg>;
 
 /** What went to and from the grid, and what was saved, for every period at once. */
-export function CostCard({ base, now }: { base: string; now: number }) {
-  const { data, failed } = usePoll<Costs>(`${base}/costs?from=${PERIODS.map((p) => startOf(p, now))}`, REFRESH_MS);
-  if (data?.since != null) return <CostTable costs={data} yearStart={startOf('Year', now)} />;
+export function CostCard({ base, simulated, now }: { base: string; simulated: boolean; now: number }) {
+  const url = `${base}/costs?from=${PERIODS.map((p) => periodStart(p, now, simulated))}`;
+  // Rolling periods move on every quarter of an hour, and the card stays while they do.
+  const { data, failed } = usePoll<Costs>(url, REFRESH_MS, simulated ? base : url);
+  if (data?.since != null) return <CostTable costs={data} yearStart={periodStart('Year', now, simulated)} simulated={simulated} />;
   return failed && !data ? <p className="card note">Costs cannot be loaded. Retrying.</p> : null;
 }
 
-export function CostTable({ costs: { currency, since, periods }, yearStart }: { costs: Costs; yearStart: number }) {
+export function CostTable({ costs: { currency, since, periods }, yearStart, simulated }: { costs: Costs; yearStart: number; simulated: boolean }) {
   const money = periods.map((p) => (p.money && currency ? amounts(p.money, currency) : null));
   const priced = money.every((m) => m !== null);
   const cells = (field: keyof Money) => money.map((m, i) => <td key={PERIODS[i]}>{m?.[field]}</td>);
@@ -60,7 +62,7 @@ export function CostTable({ costs: { currency, since, periods }, yearStart }: { 
         <thead>
           <tr>
             <th className="eyebrow">{priced ? 'Cost' : 'Grid'}</th>
-            {PERIODS.map((p) => <th key={p} scope="col">{p}</th>)}
+            {PERIODS.map((p) => <th key={p} scope="col">{labelOf(p, simulated)}</th>)}
           </tr>
         </thead>
         <tbody>

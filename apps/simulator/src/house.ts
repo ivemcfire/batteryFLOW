@@ -1,9 +1,10 @@
 import type { Pack, PackDetails, Sample } from '@batteryflow/contract';
-import { DAY_MS, dayOf, hourOf, summerness } from './clock.ts';
+import { DAY_MS, dayOf, hourOf } from './clock.ts';
 import { noise, smooth } from './noise.ts';
 import { daylight, outdoorC } from './weather.ts';
 
 // An invented house: 10 kWp of solar, five 100 Ah packs and an electric car. Not modelled on a real site.
+// It is there to be looked at, so every 24 hours, whenever they begin, have some of everything in them.
 const PACKS = 5;
 const CELLS = 16;
 const PACK_AH = 100;
@@ -12,7 +13,11 @@ const MIN_SOC = 12;
 const MAX_BATTERY_W = 8000;
 /** Lost on the way in, and again on the way out. */
 const ONE_WAY = 0.95;
-const NIGHT_CHARGE_W = 3500;
+/** What the battery takes from the grid, and in which of the cheap hours. */
+const NIGHT_CHARGE_W = 2500;
+const NIGHT_CHARGE = { from: 2.5, to: 5, upToSoc: 90 };
+/** Solar beyond this is sold, also while the battery is not full yet. */
+const SOLAR_CHARGE_W = 2500;
 const EV_W = 3600;
 
 const MINUTE = 60_000;
@@ -26,50 +31,49 @@ const EPOCH = Date.UTC(2025, 0, 1);
 const isCheap = (hour: number) => hour >= 23 || hour < 7;
 const bump = (hour: number, centre: number, width: number) => Math.exp(-(((hour - centre) / width) ** 2));
 
-/** Panels facing south at 30 degrees, at 44 degrees north. */
+/** Panels facing south at 30 degrees, at 35 degrees north. */
 function solarW(ts: number) {
   const day = dayOf(ts);
   const rad = Math.PI / 180;
   const tilt = 23.44 * rad * Math.sin(((day - 79) / 365.25) * 2 * Math.PI);
   const angle = (((ts % DAY_MS) / HOUR - 10.3) / 12) * Math.PI;
-  const height = Math.sin(44 * rad) * Math.sin(tilt) + Math.cos(44 * rad) * Math.cos(tilt) * Math.cos(angle);
-  const onPanel = Math.sin(14 * rad) * Math.sin(tilt) + Math.cos(14 * rad) * Math.cos(tilt) * Math.cos(angle);
+  const height = Math.sin(35 * rad) * Math.sin(tilt) + Math.cos(35 * rad) * Math.cos(tilt) * Math.cos(angle);
+  const onPanel = Math.sin(5 * rad) * Math.sin(tilt) + Math.cos(5 * rad) * Math.cos(tilt) * Math.cos(angle);
   if (height < 0.02) return 0;
   const clear = 1.35 * 0.7 ** (height ** -0.678) * Math.max(0.08, onPanel);
   const light = daylight(day);
-  const clouds = light === 1 ? 0.03 : 0.45;
+  const clouds = light === 1 ? 0.03 : 0.3;
   return 10_000 * 0.78 * clear * light * (1 + clouds * (smooth(ts, 9 * MINUTE, 1) - 0.5));
 }
 
-/** Everything but the car. In winter a heat pump runs too. */
+/** Everything but the car, with a little heating or cooling. */
 function houseW(ts: number) {
   const hour = hourOf(ts);
-  const cold = Math.max(0, 14 - outdoorC(dayOf(ts))) / 14;
-  const shape = 260 + 900 * bump(hour, 7.4, 0.9) + 450 * bump(hour, 13, 1.4) + 1500 * bump(hour, 19.6, 1.9)
-    + 520 * cold * (isCheap(hour) ? 0.7 : 1);
+  const climate = Math.abs(outdoorC(dayOf(ts)) - 20) / 14;
+  const shape = 380 + 1100 * bump(hour, 7.4, 0.9) + 600 * bump(hour, 13, 1.4) + 2100 * bump(hour, 19.6, 1.9) + 300 * climate;
   return shape * (0.7 + 0.6 * smooth(ts, 7 * MINUTE, 7919));
 }
 
-/** Every day the car takes what it was driven: at midday when there is sun for it, or else in the cheap hours. */
+/** The car charges twice a day: around midnight at the night price, and at midday in the sun. */
 function carW(ts: number) {
-  const day = dayOf(ts);
-  const hour = hourOf(ts);
-  const start = (daylight(day) >= 0.8 ? 12 : 1) + noise(day + 31);
-  const hours = (4500 + 4500 * noise(day + 63)) / EV_W;
-  return hour >= start && hour < start + hours ? EV_W - 120 * smooth(ts, 5 * MINUTE, 104_729) : 0;
+  const day = dayOf(ts + 12 * HOUR); // one night is one day here
+  const hour = (hourOf(ts) + 12) % 24;
+  const night = 11.1 + 0.6 * noise(day + 31);
+  const noon = 0.2 + 0.6 * noise(day + 47);
+  const on = (hour >= night && hour < night + 1.2 + noise(day + 63)) || (hour >= noon && hour < noon + 0.9 + 0.5 * noise(day + 95));
+  return on ? EV_W - 120 * smooth(ts, 5 * MINUTE, 104_729) : 0;
 }
 
 /** What the battery takes (above zero) or gives at a moment, given how full it is. */
 function batteryW(ts: number, soc: number, surplus: number, car: number) {
-  const taper = Math.min(MAX_BATTERY_W, Math.max(120, ((100 - soc) / 10) * MAX_BATTERY_W));
-  const day = dayOf(ts + 8 * HOUR); // the day that follows the night
-  if (isCheap(hourOf(ts)) && summerness(day) < 0.3) {
-    // Room is left for the sun of a bright day.
-    return soc < (daylight(day) >= 0.8 ? 70 : 92) ? Math.min(taper, NIGHT_CHARGE_W) : 0;
+  const hour = hourOf(ts);
+  const taper = Math.max(120, ((100 - soc) / 10) * MAX_BATTERY_W);
+  if (hour >= NIGHT_CHARGE.from && hour < NIGHT_CHARGE.to) {
+    return soc < NIGHT_CHARGE.upToSoc ? Math.min(taper, NIGHT_CHARGE_W) : 0;
   }
   // At night the car is charged from the grid, not out of the battery.
-  const wanted = isCheap(hourOf(ts)) ? surplus + car : surplus;
-  if (wanted >= 0) return soc < 100 ? Math.min(taper, wanted) : 0;
+  const wanted = isCheap(hour) ? surplus + car : surplus;
+  if (wanted >= 0) return soc < 100 ? Math.min(taper, SOLAR_CHARGE_W, wanted) : 0;
   return soc > MIN_SOC ? Math.max(-MAX_BATTERY_W, wanted) : 0;
 }
 

@@ -37,11 +37,15 @@ export function poll(load: () => Promise<boolean>, intervalMs: number, page: Pic
   };
 }
 
-/** Fetches `url` now and every `intervalMs`. Keeps the last good data when a request fails. */
-export function usePoll<T>(url: string | null, intervalMs: number): Polled<T> {
+/**
+ * Fetches `url` now and every `intervalMs`. Keeps the last good data when a request fails, and when the address
+ * changes while `subject` stays the same.
+ */
+export function usePoll<T>(url: string | null, intervalMs: number, subject = url): Polled<T> {
   const [state, setState] = useState<Polled<T>>({ data: null, failed: false });
+  // Data on another subject is not this one's. Declared first, so that it runs before the request.
+  useEffect(() => setState({ data: null, failed: false }), [subject]);
   useEffect(() => {
-    setState({ data: null, failed: false }); // data from another address is not this one's
     if (!url) return;
     const abort = new AbortController();
     const load = async () => {
