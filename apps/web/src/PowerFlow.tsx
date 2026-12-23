@@ -3,29 +3,29 @@ import { flows, IDLE_W, routes, type Flow as FlowName } from '@batteryflow/contr
 import { solarShare } from './energy.ts';
 import { percent, power } from './format.ts';
 import { ARROWS, ICONS } from './icons.tsx';
-import { useMedia } from './useMedia.ts';
 
 const RADIUS = 79;
 /** The outer wires run this far above and below the one in the middle. */
 const LANE = 31;
-/** Text needs a circle of a certain size to be readable, so on a small screen only the wires get shorter. */
-const WIDE = { width: 996, reach: 386, bend: 162 };
-const COMPACT = { width: 632, reach: 231, bend: 80 };
+/** Short wires, so that the circles and the text in them are as large as a phone allows. */
+const WIDTH = 632;
+const REACH = 231;
+const BEND = 80;
 
-/** Where everything is. Solar and battery are in the middle, grid and house `reach` to the sides. */
-function layout({ width, reach, bend }: typeof WIDE) {
-  const middle = width / 2;
+/** Where everything is. Solar and battery are in the middle, grid and house `REACH` to the sides. */
+const { at, wires, carWire } = (() => {
+  const middle = WIDTH / 2;
   const y = 306;
-  const grid = { x: middle - reach, y };
-  const house = { x: middle + reach, y };
+  const grid = { x: middle - REACH, y };
+  const house = { x: middle + REACH, y };
   /** From above (-1) or below (1) in the middle, round to the grid (-1) or the house (1). */
   const curve = (from: -1 | 1, side: -1 | 1) => {
     const x = middle + side * 37;
     const lane = y + from * LANE;
-    return `M${x} ${y + from * 150}C${x + side * 10} ${y + from * 62} ${x + side * bend * 0.35} ${lane} ${x + side * bend} ${lane}H${middle + side * (reach - 60)}`;
+    return `M${x} ${y + from * 150}C${x + side * 10} ${y + from * 62} ${x + side * BEND * 0.35} ${lane} ${x + side * BEND} ${lane}H${middle + side * (REACH - 60)}`;
   };
-  const arrow = (side: -1 | 1, lane: number, angle: number) => ({ x: middle + side * (reach - 92), y: y + lane * LANE, angle });
-  const label = (side: -1 | 1, dy: number) => ({ x: middle + side * (reach - 125), y: y + dy });
+  const arrow = (side: -1 | 1, lane: number, angle: number) => ({ x: middle + side * (REACH - 92), y: y + lane * LANE, angle });
+  const label = (side: -1 | 1, dy: number) => ({ x: middle + side * (REACH - 125), y: y + dy });
   return {
     at: { grid, house, solar: { x: middle, y: 86 }, battery: { x: middle, y: 526 }, ev: { x: house.x, y: 86 } },
     // Each wire is drawn in one direction, away from its first end. `mid` is a point on it, with the angle the
@@ -41,7 +41,7 @@ function layout({ width, reach, bend }: typeof WIDE) {
     // The charger hangs off the house, so its power is part of what the house uses.
     carWire: { d: `M${house.x} 236V156`, mid: { x: house.x, y: 196, angle: -90 } },
   } as const;
-}
+})();
 
 /** Seconds for one trip. Steps, not a formula, so small changes in power do not make the dot jump. */
 const duration = (w: number) => (w > 3000 ? 1.5 : w > 1000 ? 2.5 : w > 300 ? 3.5 : 5);
@@ -57,8 +57,6 @@ interface Props {
 
 /** The whole system in one picture: live power, who supplies whom, and the energy along every route. */
 export function PowerFlow({ sample: s, energy: e }: Props) {
-  const size = useMedia('(min-width: 960px)') ? WIDE : COMPACT;
-  const { at, wires, carWire } = layout(size);
   const live = routes(s);
   // A wire has the colour of what feeds it, also at rest.
   const running = wires.map((wire) => {
@@ -113,7 +111,7 @@ export function PowerFlow({ sample: s, energy: e }: Props) {
   const summary = nodes.map(({ words: [name, ...rest] }) => `${name}: ${rest.filter(Boolean).join(', ')}.`).join(' ');
 
   return (
-    <svg className={size === WIDE ? 'scene' : 'scene compact'} viewBox={`0 4 ${size.width} 634`} role="img" aria-label={summary}>
+    <svg className="scene" viewBox={`0 4 ${WIDTH} 634`} role="img" aria-label={summary}>
       {running.map((wire) => <Flow key={`${wire.d}${wire.reverse}`} {...wire} />)}
       {hasCar && <Flow {...carWire} slot="ev" w={carW} reverse={false} />}
       {e && wires.map(({ ends: [a, b], label }) => {
