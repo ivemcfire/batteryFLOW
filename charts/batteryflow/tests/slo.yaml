@@ -1,0 +1,88 @@
+# promtool test rules, against the rules the chart renders for demo/house at 99.5%. One step is one minute.
+# A test stays under 10000 minutes: promtool refuses to load more samples, so no window here gets full.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: healthy
+    interval: 1m
+    input_series:
+      - {series: &age 'batteryflow_telemetry_age_seconds{tenant="demo",site="house",pod="a"}', values: 30x400}
+    promql_expr_test:
+      - {expr: &fresh 'tenant_site:batteryflow_telemetry_fresh:bool', eval_time: 6h, exp_samples: [{labels: &freshLabels '{__name__="tenant_site:batteryflow_telemetry_fresh:bool",tenant="demo",site="house"}', value: 1}]}
+      - {expr: &used 'round(tenant_site:batteryflow_telemetry_error_budget_used:ratio7d * 50.4)', eval_time: 6h, exp_samples: [{labels: &site '{tenant="demo",site="house"}', value: 0}]}
+    alert_rule_test:
+      - {alertname: &fast BatteryflowTelemetryBudgetBurnFast, eval_time: 6h, exp_alerts: []}
+      - {alertname: &slow BatteryflowTelemetryBudgetBurnSlow, eval_time: 6h, exp_alerts: []}
+
+  - name: stale from 120 seconds on
+    interval: 1m
+    input_series:
+      - {series: *age, values: 0+60x10}
+    promql_expr_test:
+      - {expr: *fresh, eval_time: 1m, exp_samples: [{labels: *freshLabels, value: 1}]}
+      - {expr: *fresh, eval_time: 2m, exp_samples: [{labels: *freshLabels, value: 0}]}
+
+  - name: a site that never reported is down, and counts whole minutes only
+    interval: 1m
+    input_series: []
+    promql_expr_test:
+      - {expr: *fresh, eval_time: 4m, exp_samples: [{labels: *freshLabels, value: 0}]}
+      - {expr: *used, eval_time: 4m, exp_samples: [{labels: *site, value: 5}]}
+    alert_rule_test:
+      - {alertname: *fast, eval_time: 4m, exp_alerts: []}
+
+  # The old pod's last value stays for a few minutes next to the new pod's.
+  - name: API pod replaced without a gap
+    interval: 1m
+    input_series:
+      - {series: *age, values: 30x10 stale}
+      - {series: 'batteryflow_telemetry_age_seconds{tenant="demo",site="house",pod="b"}', values: _x8 40x20}
+    promql_expr_test:
+      - {expr: 'count(batteryflow_telemetry_age_seconds)', eval_time: 9m, exp_samples: [{labels: '{}', value: 2}]}
+      - {expr: *fresh, eval_time: 9m, exp_samples: [{labels: *freshLabels, value: 1}]}
+      - {expr: *used, eval_time: 20m, exp_samples: [{labels: *site, value: 0}]}
+
+  - name: API pod replaced with a gap of two minutes
+    interval: 1m
+    input_series:
+      - {series: *age, values: 30x10 stale}
+      - {series: 'batteryflow_telemetry_age_seconds{tenant="demo",site="house",pod="b"}', values: _x13 40x20}
+    promql_expr_test:
+      - {expr: *used, eval_time: 30m, exp_samples: [{labels: *site, value: 2}]}
+
+  # Bad from minute 101 to 110.
+  - name: outage of ten minutes, and recovery
+    interval: 1m
+    input_series:
+      - {series: *age, values: 30x100 stale _x9 30x9000}
+    promql_expr_test:
+      - {expr: 'round(tenant_site:batteryflow_telemetry_error_budget_used:ratio7d, 0.001)', eval_time: 110m, exp_samples: [{labels: *site, value: 0.198}]}
+      - {expr: *used, eval_time: 9000m, exp_samples: [{labels: *site, value: 10}]}
+    alert_rule_test:
+      - {alertname: *fast, eval_time: 105m, exp_alerts: []}
+      - alertname: *fast
+        eval_time: 106m
+        exp_alerts:
+          - exp_labels: {tenant: demo, site: house, severity: warning}
+            exp_annotations:
+              summary: Telemetry of demo/house is stale or missing
+              description: More than 10% of the 7-day error budget went in the last hour, and it is still burning.
+      - {alertname: *fast, eval_time: 115m, exp_alerts: []}
+      - {alertname: *slow, eval_time: 110m, exp_alerts: []}
+
+  # One bad minute in every fifteen: never enough for the fast alert.
+  - name: telemetry that keeps dropping out
+    interval: 1m
+    input_series:
+      - {series: *age, values: 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500 30x13 500}
+    alert_rule_test:
+      - {alertname: *fast, eval_time: 209m, exp_alerts: []}
+      - {alertname: *slow, eval_time: 179m, exp_alerts: []}
+      - alertname: *slow
+        eval_time: 209m
+        exp_alerts:
+          - exp_labels: {tenant: demo, site: house, severity: warning}
+            exp_annotations:
+              summary: Telemetry of demo/house keeps dropping out
+              description: More than 25% of the 7-day error budget went in the last 6 hours, and it is still burning.
