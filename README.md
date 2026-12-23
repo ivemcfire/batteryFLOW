@@ -41,6 +41,7 @@ flowchart LR
 - [Telemetry in VictoriaMetrics, behind the API](docs/adr/0004-victoriametrics-behind-the-api.md)
 - [The edge agent can only read Home Assistant](docs/adr/0005-edge-agent-reads-only.md)
 - [The API holds the login, in a stateless cookie](docs/adr/0006-login-in-the-api.md)
+- [The service level objective is fresh telemetry](docs/adr/0007-slo-on-fresh-telemetry.md)
 
 ## Run the checks
 

@@ -1,0 +1,63 @@
+{{- with .Values.slo }}
+{{- if .enabled }}
+{{- $labels := include "bf.labels" (dict "root" $ "app" "slo") }}
+{{- if or (lt (float64 .objective) 95.0) (ge (float64 .objective) 100.0) }}
+{{- fail "slo.objective must be at least 95 and below 100" }}
+{{- end }}
+{{- if not .sites }}
+{{- fail "slo.sites is required" }}
+{{- end }}
+{{- $allowed := divf (subf 100 .objective) 100 }}
+{{- $fresh := "tenant_site:batteryflow_telemetry_fresh:bool" }}
+{{- $burn := "tenant_site:batteryflow_telemetry_fresh:burnrate" }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: batteryflow-slo
+  labels: {{- mergeOverwrite ($labels | fromYaml) .labels | toYaml | nindent 4 }}
+spec:
+  groups:
+    - name: batteryflow-slo
+      # One sample is one minute: everything below counts samples.
+      interval: 1m
+      rules:
+        # 1 for a good minute, 0 for a bad one. No series at all is a bad minute too.
+        {{- range .sites }}
+        - record: {{ $fresh }}
+          expr: (max(batteryflow_telemetry_age_seconds{tenant={{ .tenant | quote }},site={{ .site | quote }}}) < bool 120) or vector(0)
+          labels: {tenant: {{ .tenant | quote }}, site: {{ .site | quote }}}
+        {{- end }}
+        # Bad minutes are divided by the whole window, so a window that is not full yet does not exaggerate.
+        - record: {{ $burn }}1h
+          expr: (count_over_time({{ $fresh }}[1h]) - sum_over_time({{ $fresh }}[1h])) / 60 / {{ $allowed }}
+        - record: {{ $burn }}6h
+          expr: (count_over_time({{ $fresh }}[6h]) - sum_over_time({{ $fresh }}[6h])) / 360 / {{ $allowed }}
+        - record: tenant_site:batteryflow_telemetry_error_budget_used:ratio7d
+          expr: (count_over_time({{ $fresh }}[7d]) - sum_over_time({{ $fresh }}[7d])) / {{ mulf 10080 $allowed }}
+        # The short window ends the alert soon after the site recovers.
+        - alert: BatteryflowTelemetryBudgetBurnFast
+          expr: >-
+            {{ $burn }}1h > 16.8
+            and (count_over_time({{ $fresh }}[5m]) - sum_over_time({{ $fresh }}[5m])) / 5 / {{ $allowed }} > 16.8
+          labels: {severity: warning}
+          annotations:
+            summary: {{ `Telemetry of {{ $labels.tenant }}/{{ $labels.site }} is stale or missing` }}
+            description: More than 10% of the 7-day error budget went in the last hour, and it is still burning.
+        - alert: BatteryflowTelemetryBudgetBurnSlow
+          expr: >-
+            {{ $burn }}6h > 7
+            and (count_over_time({{ $fresh }}[30m]) - sum_over_time({{ $fresh }}[30m])) / 30 / {{ $allowed }} > 7
+          labels: {severity: warning}
+          annotations:
+            summary: {{ `Telemetry of {{ $labels.tenant }}/{{ $labels.site }} keeps dropping out` }}
+            description: More than 25% of the 7-day error budget went in the last 6 hours, and it is still burning.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: batteryflow-slo-dashboard
+  labels: {{- mergeOverwrite ($labels | fromYaml) .dashboardLabels | toYaml | nindent 4 }}
+data:
+  batteryflow-slo.json: |- {{- $.Files.Get "dashboards/slo.json" | trim | nindent 4 }}
+{{- end }}
+{{- end }}

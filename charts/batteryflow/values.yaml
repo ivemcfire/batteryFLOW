@@ -60,6 +60,21 @@ serviceMonitor:
   labels: {}
   prometheusNamespace: monitoring
 
+# Service level objective on fresh telemetry: recording rules, two burn-rate alerts and a Grafana dashboard.
+# Needs the ServiceMonitor above and the Prometheus Operator. See docs/adr/0007-slo-on-fresh-telemetry.md
+slo:
+  enabled: false
+  # Labels by which Prometheus selects its rules.
+  labels: {}
+  # Labels by which Grafana's sidecar finds dashboards.
+  dashboardLabels: {grafana_dashboard: "1"}
+  # Percent of the minutes in a rolling 7 days with telemetry newer than 2 minutes. At least 95, or the fast
+  # alert could never fire.
+  objective: 99.5
+  # Sites that must report. One that is listed and silent counts as down; one not listed is not measured.
+  sites: []
+  # - {tenant: demo, site: house}
+
 nodeSelector: {}
 
 resources:

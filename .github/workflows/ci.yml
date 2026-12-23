@@ -51,10 +51,21 @@ jobs:
           login=(--set "oidc.issuer=https://idp.example.com,oidc.clientId=ci,oidc.existingSecret=ci,oidc.egress.cidr=192.0.2.1/32")
           helm lint charts/batteryflow "${args[@]}" "${login[@]}"
           { echo ---; helm template bf charts/batteryflow "${args[@]}" "${login[@]}"; } >> /tmp/rendered.yaml
+          slo=(--set "slo.enabled=true,slo.sites[0].tenant=demo,slo.sites[0].site=house")
+          helm lint charts/batteryflow "${args[@]}" "${slo[@]}"
+          helm template bf charts/batteryflow "${args[@]}" "${slo[@]}" -s templates/slo.yaml > /tmp/slo.yaml
+          { echo ---; cat /tmp/slo.yaml; } >> /tmp/rendered.yaml
           edge=(--set "image.digest=$digest")
           helm lint charts/batteryflow-edge "${edge[@]}"
           { echo ---; helm template edge charts/batteryflow-edge "${edge[@]}"; } >> /tmp/rendered.yaml
           docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary -ignore-missing-schemas < /tmp/rendered.yaml
+      - name: test the alert rules
+        run: |
+          jq empty charts/batteryflow/dashboards/slo.json
+          mkdir /tmp/slo
+          yq 'select(.kind == "PrometheusRule").spec' /tmp/slo.yaml > /tmp/slo/rules.yaml
+          cp charts/batteryflow/tests/slo.yaml /tmp/slo/test.yaml
+          docker run --rm -v /tmp/slo:/slo:ro --entrypoint promtool prom/prometheus:v3.9.1 test rules /slo/test.yaml
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
