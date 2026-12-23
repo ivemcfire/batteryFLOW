@@ -1,5 +1,5 @@
 import { IngestRequest, type ForecastDay, type Newest, type SiteSummary } from '@batteryflow/contract';
-import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from 'fastify';
 import { promisify } from 'node:util';
 import { constants, gzip } from 'node:zlib';
 import { Gauge, Histogram, Registry, collectDefaultMetrics } from '@prometheus-io/client';
@@ -77,9 +77,14 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     reply.header('content-encoding', 'gzip').removeHeader('content-length');
     return compress(payload, { level: constants.Z_BEST_SPEED });
   });
-  app.setErrorHandler((err, _req, reply) => {
-    if (!(err instanceof Busy)) throw err;
-    return reply.code(503).header('retry-after', 10).send({ error: 'busy, please try again shortly' });
+  app.setErrorHandler((err: FastifyError, req, reply) => {
+    if (err instanceof Busy) {
+      return reply.code(503).header('retry-after', 10).send({ error: 'busy, please try again shortly' });
+    }
+    if (err.statusCode && err.statusCode < 500) throw err;
+    // The text can name the database and its queries: for the log, not for visitors.
+    req.log.error({ err }, 'request failed');
+    return reply.code(500).send({ error: 'something went wrong here' });
   });
 
   const siteByKey = new Map(sites.map((s) => [s.keySha256, s]));

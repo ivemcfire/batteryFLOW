@@ -193,4 +193,12 @@ describe('answers', () => {
     expect(plain.headers).not.toHaveProperty('content-encoding');
     expect(small.headers).not.toHaveProperty('content-encoding');
   });
+
+  it('do not say what went wrong inside', async () => {
+    const store = new MemoryStore(DAY);
+    store.energy = () => Promise.reject(new Error('http://database:8428 said no'));
+    const failed = await setup(store).energy(NOW - DAY);
+    expect(failed.statusCode).toBe(500);
+    expect(failed.json()).toEqual({ error: 'something went wrong here' });
+  });
 });
