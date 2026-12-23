@@ -23,7 +23,7 @@ describe('amounts', () => {
 describe('cost card', () => {
   const START = new Date(2026, 0, 1).getTime();
   const costs = (more: Partial<Costs> = {}): Costs => ({
-    currency: 'EUR', since: START, periods: [1, 2, 3, 400].map((v) => ({ importedKwh: v, exportedKwh: 0, money })), ...more,
+    currency: 'EUR', since: START, periods: [1, 2, 3, 1400.4].map((v) => ({ importedKwh: v, exportedKwh: 0, money })), ...more,
   });
   const draw = (c: Costs) => renderToStaticMarkup(<CostTable costs={c} yearStart={START} />);
 
@@ -32,7 +32,7 @@ describe('cost card', () => {
     expect([...html.matchAll(/scope="col">([^<]*)/g)].map((m) => m[1])).toEqual(['Today', 'Week', 'Month', 'Year']);
     for (const name of ['From the grid', 'To the grid', 'Saved by solar', 'Saved by charging at night', 'Saved']) expect(html).toContain(`>${name}<`);
     expect(html).toContain('<td>1.0<small>€1.20</small></td>');
-    expect(html).toContain('<td>400<small>');
+    expect(html).toContain('<td>1,400<small>');
     expect(html).not.toContain('Since');
   });
 

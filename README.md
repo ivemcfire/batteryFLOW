@@ -45,11 +45,19 @@ invented prices:
 
 Prices are per kWh. `months` can be left out when the night hours are the same all year.
 
-- **Saved** = what the house used at the price of that hour, less import at the price of that hour, plus export.
-- **Night charging** = what grid energy stored in the battery was worth when it came out, less what it cost going
-  in. The battery cannot tell its contents apart, so the grid's share of what comes out is taken to be its share of
-  what went in over the same period. Energy still in the battery counts as a cost until it is used.
-- **Solar** = the rest, which includes what the inverter itself uses.
+Savings count energy when it is used. What is still in the battery is stock: neither a gain nor a loss.
+
+- **Solar** = solar used in the house, directly or out of the battery, at the price of the hour it is used, plus
+  export at the export price.
+- **Night charging** = grid energy out of the battery, at the price of the hour it is used, less what it cost: the
+  average price paid when charging, divided by the storage efficiency. If the battery exports, the grid's share of
+  that counts here too, at the export price.
+- **Saved** = the two together. Night charging can be negative, when dear energy was stored and used at a low price.
+
+Two approximations. The battery cannot tell its contents apart, so what comes out is split between solar and grid
+like what went in over the same period, or over a longer one when more came out than went in. And the efficiency is
+what came out over what went in since the start of the year, kept between 75% and 97%. Until there are 30 days of
+readings it is taken to be 90%.
 
 ## From commit to cluster
 

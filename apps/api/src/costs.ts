@@ -15,7 +15,7 @@ const CLOSE_MS = 3_600_000;
 /** New samples take a moment to become searchable. */
 const SETTLE_MS = 60_000;
 
-const USED_FLOWS = ['imported', 'exported', 'used', 'battery-house', 'battery-grid', 'solar-battery', 'grid-battery'] as const satisfies Flow[];
+const USED_FLOWS = ['imported', 'exported', 'solar-house', 'battery-house', 'battery-grid', 'solar-battery', 'grid-battery'] as const satisfies Flow[];
 type UsedFlow = (typeof USED_FLOWS)[number];
 /** kWh per flow, at the day price and at the night price. */
 type Kwh = Record<UsedFlow, { day: number; night: number }>;
@@ -44,41 +44,67 @@ function add(sum: Kwh, day: Day, from: number) {
   }
 }
 
-/** Share of what went into the battery that came from the grid. Null when nothing did. */
-function gridShare(kwh: Kwh) {
-  const of = (f: UsedFlow) => kwh[f].day + kwh[f].night;
-  const charged = of('grid-battery') + of('solar-battery');
-  return charged > 0.05 ? of('grid-battery') / charged : null;
+const all = (kwh: Kwh, ...flows: UsedFlow[]) => flows.reduce((sum, f) => sum + kwh[f].day + kwh[f].night, 0);
+const value = (kwh: Kwh, flow: UsedFlow, tariff: Tariff) => kwh[flow].day * tariff.day + kwh[flow].night * tariff.night;
+const intoBattery = (kwh: Kwh) => all(kwh, 'solar-battery', 'grid-battery');
+const outOfBattery = (kwh: Kwh) => all(kwh, 'battery-house', 'battery-grid');
+
+/** Whether a period can tell what is in the battery: it took in at least what it gave out. */
+const explainsBattery = (kwh: Kwh) => intoBattery(kwh) > 0.05 && intoBattery(kwh) >= outOfBattery(kwh);
+
+/** Used until enough has been measured. */
+export const USUAL_EFFICIENCY = 0.9;
+/** Days of readings needed. In fewer, what is still in the battery would pass for a loss. */
+const MEASURED_DAYS = 30;
+
+/** Share of the energy put into the battery that comes out, within what a home battery can be. */
+export function efficiencyOf(kwh: Kwh, days: number) {
+  if (days < MEASURED_DAYS || intoBattery(kwh) < 1) return USUAL_EFFICIENCY;
+  return Math.min(0.97, Math.max(0.75, outOfBattery(kwh) / intoBattery(kwh)));
 }
 
 /**
- * Saved is what the house would have paid had everything it used come from the grid at that hour, less what it
- * did pay. It has two parts. `stored` is what grid energy kept in the battery was worth when it came out, less
- * what it cost going in: the gain between night and day, less what storing lost. The battery does not tell its
- * contents apart, so the grid's part of what comes out is taken to be its part of what went in over the period.
- * Energy still in the battery has been paid for and not used yet, so it counts against `stored` until then.
- * Everything else is `solar`.
+ * Counts energy when it is used, never when it is stored: what is still in the battery is stock.
+ *
+ * `solar`: solar used in the house, directly or out of the battery, at the price of the hour it is used, plus
+ * everything exported at the export price.
+ * `stored`: grid energy out of the battery at the price of the hour it is used, less what had to be bought for it.
+ * Where the battery exports, the grid's share of that is counted here in the same way, at the export price.
+ *
+ * The battery does not tell its contents apart, so what comes out is split, and priced, like what went in over
+ * `charging`: the same period, or a longer one when this one gave out more than it took in.
  */
-export function costsOf(kwh: Kwh, tariff: Tariff | undefined, usualShare = 0): PeriodCosts {
-  const all = (f: UsedFlow) => kwh[f].day + kwh[f].night;
-  const energy = { importedKwh: round(all('imported')), exportedKwh: round(all('exported')) };
+export function costsOf(kwh: Kwh, tariff: Tariff | undefined, charging: Kwh, efficiency: number): PeriodCosts {
+  const energy = { importedKwh: round(all(kwh, 'imported')), exportedKwh: round(all(kwh, 'exported')) };
   if (!tariff) return { ...energy, money: null };
-  const value = (f: UsedFlow) => kwh[f].day * tariff.day + kwh[f].night * tariff.night;
-  const cost = round(value('imported'));
-  const income = round(all('exported') * tariff.export);
-  const saved = round(value('used') - value('imported') + all('exported') * tariff.export);
-  const share = gridShare(kwh) ?? usualShare;
-  const stored = round(share * (value('battery-house') + all('battery-grid') * tariff.export) - value('grid-battery'));
-  return { ...energy, money: { cost, income, solar: round(saved - stored), stored, saved } };
+  const fromGrid = all(charging, 'grid-battery');
+  const share = fromGrid > 0 ? fromGrid / intoBattery(charging) : 0;
+  const paid = fromGrid > 0 ? value(charging, 'grid-battery', tariff) / fromGrid / efficiency : 0;
+
+  const income = all(kwh, 'exported') * tariff.export;
+  const batteryUsed = value(kwh, 'battery-house', tariff);
+  const batteryIncome = all(kwh, 'battery-grid') * tariff.export;
+  const stored = round(share * (batteryUsed + batteryIncome - outOfBattery(kwh) * paid));
+  const solar = round(value(kwh, 'solar-house', tariff) + (1 - share) * batteryUsed + income - share * batteryIncome);
+  return {
+    ...energy,
+    money: { cost: round(value(kwh, 'imported', tariff)), income: round(income), solar, stored, saved: round(solar + stored) },
+  };
 }
 
 /** Also turns -0 into 0. */
 const round = (v: number) => Math.round(v * 1e4) / 1e4 + 0;
 
-/** The first day any reader can need: January 1st of the year it still is somewhere, and the week around it. */
-export const firstDay = (now: number) => Date.UTC(new Date(now - DAY_MS / 2).getUTCFullYear(), 0, 1) - 8 * DAY_MS;
+/**
+ * The first day any reader can need: January 1st of the year it still is somewhere, and the week around it. In
+ * January further back, to know what is in the battery and what storing loses.
+ */
+export const firstDay = (now: number) => Math.min(
+  Date.UTC(new Date(now - DAY_MS / 2).getUTCFullYear(), 0, 1) - 8 * DAY_MS,
+  Math.floor(now / DAY_MS - 40) * DAY_MS,
+);
 
-/** The costs of one site. Days that are over are read from the database once and kept, in about 8 kB each. */
+/** The costs of one site. Days that are over are read from the database once and kept, in about 9 kB each. */
 export class Ledger {
   #site: Site;
   #store: Store;
@@ -149,17 +175,22 @@ export class Ledger {
   /** One result for each moment in `froms`, each from there up to now. */
   sum(days: Day[], froms: number[]): Costs {
     const { tariff } = this.#site;
-    const sums = froms.map((from) => {
+    const sumFrom = (from: number) => {
       const sum = nothing();
       for (const day of days) if (day.start + DAY_MS > from) add(sum, day, from);
-      return sum;
-    });
-    // For a period in which nothing was charged, the battery holds what the longest one put in.
-    const longest = sums[froms.indexOf(Math.min(...froms))]!;
+      return { from, sum };
+    };
+    const sums = froms.map(sumFrom);
+    const everything = sumFrom(-Infinity);
+    const efficiency = efficiencyOf(everything.sum, days.filter((d) => d.first !== null).length);
+    // The shortest period first, so that each one looks no further back than it has to.
+    const longer = [...sums].sort((a, b) => b.from - a.from);
+    const chargingFor = (from: number) =>
+      (longer.find((p) => p.from <= from && explainsBattery(p.sum)) ?? everything).sum;
     return {
       currency: tariff?.currency ?? null,
       since: days.find((d) => d.first !== null)?.first ?? null,
-      periods: sums.map((sum) => costsOf(sum, tariff, gridShare(longest) ?? 0)),
+      periods: sums.map(({ from, sum }) => costsOf(sum, tariff, chargingFor(from), efficiency)),
     };
   }
 }

@@ -71,7 +71,7 @@ export interface Energy {
 export interface PeriodCosts {
   importedKwh: number;
   exportedKwh: number;
-  /** Null for a site without a tariff. `solar` and `stored` add up to `saved`, and each can be negative. */
+  /** Null for a site without a tariff. `solar` and `stored` (grid energy kept in the battery) add up to `saved`. */
   money: { cost: number; income: number; solar: number; stored: number; saved: number } | null;
 }
 
