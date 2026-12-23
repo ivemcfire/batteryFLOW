@@ -1,9 +1,10 @@
-import { IngestRequest, type ForecastDay, type Newest, type SiteSummary } from '@batteryflow/contract';
+import { IngestRequest, type Costs, type ForecastDay, type Newest, type SiteSummary } from '@batteryflow/contract';
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from 'fastify';
 import { promisify } from 'node:util';
 import { constants, gzip } from 'node:zlib';
 import { Gauge, Histogram, Registry, collectDefaultMetrics } from '@prometheus-io/client';
 import { z } from 'zod';
+import { firstDay, Ledger } from './costs.ts';
 import { addLogin } from './login.ts';
 import type { LoginConfig } from './login-config.ts';
 import { clientOf, rateLimit } from './rate-limit.ts';
@@ -17,8 +18,11 @@ const MAX_ENERGY_MS = 367 * 86_400_000;
 // Every time zone is a multiple of this away from UTC, so the start of a day is never moved.
 const ENERGY_FROM_MS = 15 * 60_000;
 const EnergyQuery = z.object({ from: z.coerce.number().int().positive() });
+const CostsQuery = z.object({
+  from: z.string().transform((s) => s.split(',')).pipe(z.array(z.coerce.number<string>().int().positive()).min(1).max(4)),
+});
 
-// Per client and minute. An open page asks 9 times and a page load 6, and a whole office can share one address.
+// Per client and minute. An open page asks 10 times and a page load 7, and a whole office can share one address.
 const MAX_REQUESTS = 300;
 const MAX_LOGIN_REQUESTS = 20; // signing in takes 2
 
@@ -136,6 +140,7 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
   const onlySites = async (req: FastifyRequest, reply: FastifyReply) => {
     if (!sendingSite(req)) return reply.code(401).header('connection', 'close').send({ error: 'unknown site key' });
   };
+  const ledgers = new Map(sites.map((s) => [s, new Ledger(s, store, now)]));
   const forecasts = new Map<Site, ForecastDay[]>(); // sent along with every batch, so memory is enough
 
   app.get('/api/v1/ingest/newest', { onRequest: onlySites }, async (req): Promise<Newest> => {
@@ -153,6 +158,7 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     if (body.data.forecast) forecasts.set(site, body.data.forecast);
     const samples = body.data.samples.toSorted((a, b) => a.ts - b.ts);
     await store.append(site.tenant, site.id, samples);
+    ledgers.get(site)!.stored(samples[0]!.ts);
     return { accepted: samples.length };
   });
 
@@ -192,6 +198,19 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     }
     const from = Math.floor(query.data.from / ENERGY_FROM_MS) * ENERGY_FROM_MS;
     return read(site, `energy/${from}`, stepEnds(), anonymous(req), () => store.energy(site.tenant, site.id, from, now()));
+  });
+
+  // One database read serves every reader, whatever their time zone: only the adding up differs.
+  app.get<{ Params: { site: string } }>('/api/v1/sites/:site/costs', async (req, reply): Promise<Costs> => {
+    const site = readableSite(req);
+    if (!site) return reply.code(404).send({ error: 'not found' });
+    const query = CostsQuery.safeParse(req.query);
+    if (!query.success || query.data.from.some((from) => from > now() || from < firstDay(now()))) {
+      return reply.code(400).send({ error: 'from must be one to four times in this year, with commas between them' });
+    }
+    const ledger = ledgers.get(site)!;
+    const days = await read(site, 'costs', stepEnds(), anonymous(req), () => ledger.days());
+    return ledger.sum(days, query.data.from);
   });
 
   app.get<{ Params: { site: string } }>('/api/v1/sites/:site/forecast', async (req, reply) => {

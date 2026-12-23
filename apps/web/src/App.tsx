@@ -2,7 +2,7 @@ import type { ForecastDay, Me, Point, Sample, SiteSummary } from '@batteryflow/c
 import { useEffect, useState } from 'react';
 import { Account } from './Account.tsx';
 import { Home } from './Home.tsx';
-import { kw, percent, time } from './format.ts';
+import { cellDelta, kw, packName, percent, time } from './format.ts';
 import { TimeChart } from './TimeChart.tsx';
 import { usePoll } from './usePoll.ts';
 
@@ -153,12 +153,12 @@ function Packs({ sample }: { sample: Sample }) {
           <tbody>
             {sample.packs.map((p) => (
               <tr key={p.id}>
-                <th scope="row">{p.id.replace(/^pack-/, 'Pack ')}</th>
+                <th scope="row">{packName(p.id)}</th>
                 <td data-label="Charge">{percent(p.soc)}</td>
                 <td data-label="Voltage">{p.voltage.toFixed(1)} V</td>
                 <td data-label="Current">{p.current.toFixed(1)} A</td>
                 <td data-label="Temperature">{p.tempC.toFixed(1)} °C</td>
-                <td data-label="Cell difference">{Math.round((p.cellMaxV - p.cellMinV) * 1000)} mV</td>
+                <td data-label="Cell difference">{cellDelta(p) === null ? '–' : `${cellDelta(p)} mV`}</td>
               </tr>
             ))}
           </tbody>

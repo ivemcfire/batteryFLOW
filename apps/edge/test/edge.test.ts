@@ -41,6 +41,15 @@ describe('sample', () => {
     expect(sampleOf({ ...states, 's.p1_v': 'unavailable' })?.packs.map((p) => p.id)).toEqual(['pack-2']);
   });
 
+  it('keeps a pack that does not report its cells, without inventing them', () => {
+    const packs = sampleOf({ ...states, 's.p1_min': 'unavailable' })!.packs;
+    expect(packs).toHaveLength(2);
+    expect(packs[0]).not.toHaveProperty('cellMinV');
+    const { cellMinV, cellMaxV, ...noCells } = pack(1);
+    const bare = Config.parse({ ...config, packs: [noCells] });
+    expect(toSample(bare, T, (e) => states[e])!.packs[0]).toEqual({ id: 'pack-1', soc: 80, capacityAh: 287, voltage: 53.1, current: -2, tempC: 14 });
+  });
+
   it('takes a few watts below zero as zero', () => expect(sampleOf({ ...states, 's.pv': '-4' })?.pvW).toBe(0));
 });
 

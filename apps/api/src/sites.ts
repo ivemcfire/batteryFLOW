@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { Tariff } from './tariff.ts';
 
 export const slug = z.string().regex(/^[a-z0-9-]{1,32}$/);
 const Site = z.object({
@@ -8,6 +9,7 @@ const Site = z.object({
   name: z.string().min(1),
   simulated: z.boolean().default(false),
   keySha256: z.string().regex(/^[0-9a-f]{64}$/),
+  tariff: Tariff.optional(), // without one the page shows energy and no money
 });
 export type Site = z.infer<typeof Site>;
 

@@ -89,6 +89,23 @@ describe.each(stores)('%s store', (_name, open) => {
     expect((await store.energy('a', id, END - 366 * day, END)).kwh.produced).toBeCloseTo(24);
   });
 
+  it('gives each step with a reading, and only the flows asked for', async () => {
+    const store = open();
+    const id = site();
+    await store.append('a', id, hour().filter((s) => s.ts <= END - 45 * MIN || s.ts > END - 15 * MIN));
+    await flush();
+    const read = async (tenant: string) => {
+      const steps: { flow: string; ts: number; w: number }[] = [];
+      await store.steps(tenant, id, END - 60 * MIN, END, ['exported', 'grid-battery'], (flow, ts, w) => steps.push({ flow, ts, w }));
+      return steps;
+    };
+    const steps = await read('a');
+    expect(steps).toHaveLength(12);
+    expect(new Set(steps.map((s) => (END - s.ts) / MIN))).toEqual(new Set([55, 50, 45, 10, 5, 0]));
+    for (const s of steps) expect(s.w).toBeCloseTo(s.flow === 'exported' ? 1200 : 0);
+    expect(await read('b')).toEqual([]);
+  });
+
   it('averages history, and leaves the car out where there is none', async () => {
     const store = open();
     const id = site();
@@ -114,7 +131,7 @@ describe.each(stores)('%s store', (_name, open) => {
 
 it.runIf(VICTORIA_URL)('puts the newest sample back together after a restart', async () => {
   const id = `t${randomBytes(6).toString('hex')}`;
-  const last = sample(END + 10_000, { evW: 0, packs: [pack('pack-1'), pack('pack-2'), pack('pack-10')] });
+  const last = sample(END + 10_000, { evW: 0, packs: [pack('pack-1'), { ...pack('pack-2'), cellMinV: undefined, cellMaxV: undefined }, pack('pack-10')] });
   await new VictoriaStore(VICTORIA_URL!).append('a', id, [sample(END, { packs: [pack('old')] }), last]);
   await flush();
   expect(await new VictoriaStore(VICTORIA_URL!).latest('a', id)).toEqual(last);

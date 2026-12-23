@@ -1,0 +1,165 @@
+import type { Costs, PeriodCosts } from '@batteryflow/contract';
+import type { Flow } from '@batteryflow/contract/flow';
+import type { Site } from './sites.ts';
+import { ENERGY_STEP_MS, type Store } from './store.ts';
+import { nightOf, type Tariff } from './tariff.ts';
+
+const DAY_MS = 86_400_000;
+const STEPS = DAY_MS / ENERGY_STEP_MS;
+/** Clocks change on a multiple of this, so within one the price has no reason to be looked up twice. */
+const QUARTER = 3;
+/** Days asked for at once: more would need more memory than the database gets. */
+const PIECE = 30;
+/** The last samples of a day may still be on their way when it ends. */
+const CLOSE_MS = 3_600_000;
+/** New samples take a moment to become searchable. */
+const SETTLE_MS = 60_000;
+
+const USED_FLOWS = ['imported', 'exported', 'used', 'battery-house', 'battery-grid', 'solar-battery', 'grid-battery'] as const satisfies Flow[];
+type UsedFlow = (typeof USED_FLOWS)[number];
+/** kWh per flow, at the day price and at the night price. */
+type Kwh = Record<UsedFlow, { day: number; night: number }>;
+const nothing = () => Object.fromEntries(USED_FLOWS.map((f) => [f, { day: 0, night: 0 }])) as Kwh;
+
+/** One day in UTC, so that readers in every time zone can share it. */
+interface Day {
+  start: number;
+  /** End of the first step with a reading. */
+  first: number | null;
+  steps: Record<UsedFlow, Float32Array>;
+  night: Uint8Array;
+  total: Kwh;
+}
+
+function add(sum: Kwh, day: Day, from: number) {
+  if (from <= day.start) {
+    for (const f of USED_FLOWS) {
+      sum[f].day += day.total[f].day;
+      sum[f].night += day.total[f].night;
+    }
+    return;
+  }
+  for (let i = Math.ceil((from - day.start) / ENERGY_STEP_MS); i < STEPS; i++) {
+    for (const f of USED_FLOWS) sum[f][day.night[i] ? 'night' : 'day'] += day.steps[f][i]!;
+  }
+}
+
+/** Share of what went into the battery that came from the grid. Null when nothing did. */
+function gridShare(kwh: Kwh) {
+  const of = (f: UsedFlow) => kwh[f].day + kwh[f].night;
+  const charged = of('grid-battery') + of('solar-battery');
+  return charged > 0.05 ? of('grid-battery') / charged : null;
+}
+
+/**
+ * Saved is what the house would have paid had everything it used come from the grid at that hour, less what it
+ * did pay. It has two parts. `stored` is what grid energy kept in the battery was worth when it came out, less
+ * what it cost going in: the gain between night and day, less what storing lost. The battery does not tell its
+ * contents apart, so the grid's part of what comes out is taken to be its part of what went in over the period.
+ * Energy still in the battery has been paid for and not used yet, so it counts against `stored` until then.
+ * Everything else is `solar`.
+ */
+export function costsOf(kwh: Kwh, tariff: Tariff | undefined, usualShare = 0): PeriodCosts {
+  const all = (f: UsedFlow) => kwh[f].day + kwh[f].night;
+  const energy = { importedKwh: round(all('imported')), exportedKwh: round(all('exported')) };
+  if (!tariff) return { ...energy, money: null };
+  const value = (f: UsedFlow) => kwh[f].day * tariff.day + kwh[f].night * tariff.night;
+  const cost = round(value('imported'));
+  const income = round(all('exported') * tariff.export);
+  const saved = round(value('used') - value('imported') + all('exported') * tariff.export);
+  const share = gridShare(kwh) ?? usualShare;
+  const stored = round(share * (value('battery-house') + all('battery-grid') * tariff.export) - value('grid-battery'));
+  return { ...energy, money: { cost, income, solar: round(saved - stored), stored, saved } };
+}
+
+/** Also turns -0 into 0. */
+const round = (v: number) => Math.round(v * 1e4) / 1e4 + 0;
+
+/** The first day any reader can need: January 1st of the year it still is somewhere, and the week around it. */
+export const firstDay = (now: number) => Date.UTC(new Date(now - DAY_MS / 2).getUTCFullYear(), 0, 1) - 8 * DAY_MS;
+
+/** The costs of one site. Days that are over are read from the database once and kept, in about 8 kB each. */
+export class Ledger {
+  #site: Site;
+  #store: Store;
+  #now: () => number;
+  #isNight: (ts: number) => boolean;
+  #closed = new Map<number, Day>();
+  #version = 0;
+  #settled = 0;
+
+  constructor(site: Site, store: Store, now: () => number) {
+    this.#site = site;
+    this.#store = store;
+    this.#now = now;
+    this.#isNight = site.tariff ? nightOf(site.tariff) : () => false;
+  }
+
+  /** To be told of every sample stored: one from a day that was over means that day has to be read again. */
+  stored(ts: number) {
+    const late = [...this.#closed.keys()].filter((start) => start + DAY_MS >= ts);
+    if (late.length === 0 && ts > this.#now() - CLOSE_MS) return;
+    for (const start of late) this.#closed.delete(start);
+    this.#version++;
+    this.#settled = this.#now() + SETTLE_MS;
+  }
+
+  /** Every day from the first one a reader can need up to now. Asks the database only for what is not kept. */
+  async days(): Promise<Day[]> {
+    const now = this.#now();
+    const end = Math.floor(now / ENERGY_STEP_MS) * ENERGY_STEP_MS;
+    let start = firstDay(now);
+    for (const old of this.#closed.keys()) if (old < start) this.#closed.delete(old);
+    const days: Day[] = [];
+    for (let day; (day = this.#closed.get(start)); start += DAY_MS) days.push(day);
+    while (start < end) {
+      const version = this.#version;
+      const to = Math.min(end, start + PIECE * DAY_MS);
+      const read = await this.#read(start, to);
+      days.push(...read);
+      if (version === this.#version && now >= this.#settled) {
+        for (const day of read) if (day.start + DAY_MS + CLOSE_MS <= now) this.#closed.set(day.start, day);
+      }
+      start = to;
+    }
+    return days;
+  }
+
+  async #read(from: number, to: number) {
+    const { tenant, id } = this.#site;
+    const days: Day[] = [];
+    for (let start = from; start < to; start += DAY_MS) {
+      const night = new Uint8Array(STEPS);
+      for (let i = 0; i < STEPS; i++) night[i] = i % QUARTER ? night[i - 1]! : Number(this.#isNight(start + i * ENERGY_STEP_MS));
+      const steps = Object.fromEntries(USED_FLOWS.map((f) => [f, new Float32Array(STEPS)])) as Day['steps'];
+      days.push({ start, first: null, steps, night, total: nothing() });
+    }
+    await this.#store.steps(tenant, id, from, to, USED_FLOWS, (flow, ts, w) => {
+      const begin = ts - ENERGY_STEP_MS;
+      const day = days[Math.floor((begin - from) / DAY_MS)]!;
+      const i = (begin - day.start) / ENERGY_STEP_MS;
+      const kwh = (w * ENERGY_STEP_MS) / 3.6e9;
+      day.steps[flow as UsedFlow][i] = kwh;
+      day.total[flow as UsedFlow][day.night[i] ? 'night' : 'day'] += kwh;
+      day.first = Math.min(day.first ?? ts, ts);
+    });
+    return days;
+  }
+
+  /** One result for each moment in `froms`, each from there up to now. */
+  sum(days: Day[], froms: number[]): Costs {
+    const { tariff } = this.#site;
+    const sums = froms.map((from) => {
+      const sum = nothing();
+      for (const day of days) if (day.start + DAY_MS > from) add(sum, day, from);
+      return sum;
+    });
+    // For a period in which nothing was charged, the battery holds what the longest one put in.
+    const longest = sums[froms.indexOf(Math.min(...froms))]!;
+    return {
+      currency: tariff?.currency ?? null,
+      since: days.find((d) => d.first !== null)?.first ?? null,
+      periods: sums.map((sum) => costsOf(sum, tariff, gridShare(longest) ?? 0)),
+    };
+  }
+}
