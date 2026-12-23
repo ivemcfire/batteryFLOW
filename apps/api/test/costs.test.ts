@@ -1,7 +1,7 @@
 import type { Costs, Sample } from '@batteryflow/contract';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { firstDay } from '../src/costs.ts';
+import { firstDay, USUAL_EFFICIENCY } from '../src/costs.ts';
 import { hashKey, parseSites, type Site } from '../src/sites.ts';
 import { MemoryStore } from '../src/store.ts';
 import { nightOf, Tariff } from '../src/tariff.ts';
@@ -105,37 +105,71 @@ describe('costs', () => {
     expect(p).toEqual({ importedKwh: 0, exportedKwh: 4, money: { cost: 0, income: 0.2, solar: 0.5, stored: 0, saved: 0.5 } });
   });
 
-  it('counts night energy used by day, less what storing it lost', async () => {
+  it('counts night energy when it is used by day, with what storing it lost', async () => {
     const { costs, send } = setup('2026-01-15T20:00+01:00');
     await send(run('2026-01-15T01:00+01:00', 1, { batteryW: 5000, gridW: 5000 }));
     await send(run('2026-01-15T10:00+01:00', 4, { batteryW: -1000, loadW: 1000 }));
-    // 4 kWh moved from day to night, and 1 kWh bought at night and lost.
-    expect(money(await costs('2026-01-15T00:00+01:00'))).toEqual({ cost: 0.5, income: 0, solar: 0, stored: 0.7, saved: 0.7 });
+    const m = money(await costs('2026-01-15T00:00+01:00'));
+    expect(m).toMatchObject({ cost: 0.5, solar: 0, saved: m.stored });
+    expect(m.stored).toBeCloseTo(4 * (0.3 - 0.1 / USUAL_EFFICIENCY), 3);
   });
 
-  it('is negative while night energy is paid for and not used yet', async () => {
-    const { costs, send } = setup('2026-01-15T07:00+01:00');
-    await send(run('2026-01-15T01:00+01:00', 1, { batteryW: 5000, gridW: 5000 }));
-    expect(money(await costs('2026-01-15T00:00+01:00'))).toMatchObject({ stored: -0.5, solar: 0, saved: -0.5 });
+  it('is not negative on the morning after a night charge of which little is used yet', async () => {
+    const { costs, send } = setup('2026-01-15T07:30+01:00');
+    await send(run('2026-01-15T01:00+01:00', 4, { batteryW: 5000, loadW: 300, gridW: 5300 }));
+    await send(run('2026-01-15T06:00+01:00', 1, { batteryW: -500, loadW: 500 }));
+    const m = money(await costs('2026-01-15T00:00+01:00'));
+    expect(m.cost).toBeCloseTo(21.2 * 0.1, 3);
+    expect(m.saved).toBeCloseTo(0.5 * (0.3 - 0.1 / USUAL_EFFICIENCY), 3);
+  });
+
+  it('is negative when dear energy was stored and used at the low price', async () => {
+    const { costs, send } = setup('2026-01-16T07:00+01:00');
+    await send(run('2026-01-15T12:00+01:00', 1, { batteryW: 5000, gridW: 5000 }));
+    await send(run('2026-01-16T00:00+01:00', 2, { batteryW: -1000, loadW: 1000 }));
+    expect(money(await costs('2026-01-15T00:00+01:00')).stored).toBeCloseTo(2 * (0.1 - 0.3 / USUAL_EFFICIENCY), 3);
   });
 
   it('shares what the battery gives by what went in, and the parts add up', async () => {
     const { costs, send } = setup('2026-01-15T22:00+01:00');
     await send(run('2026-01-15T01:00+01:00', 1, { batteryW: 3000, gridW: 3000 }));
     await send(run('2026-01-15T11:00+01:00', 1, { pvW: 2500, loadW: 500, batteryW: 1000, gridW: -1000 }));
-    await send(run('2026-01-15T17:00+01:00', 2, { batteryW: -2000, loadW: 1700, gridW: -300 }));
+    await send(run('2026-01-15T17:00+01:00', 1, { batteryW: -2000, loadW: 1700, gridW: -300 }));
     const m = money(await costs('2026-01-15T00:00+01:00'));
-    // Three quarters came from the grid. Out: 3.4 kWh used by day, 0.6 kWh exported.
-    expect(m.stored).toBeCloseTo(0.75 * (3.4 * 0.3 + 0.6 * 0.05) - 0.3, 3);
-    expect(m.saved).toBeCloseTo(3.9 * 0.3 - 0.3 + 1.6 * 0.05, 3);
+    // Three quarters came from the grid at 0.10. Out: 1.7 kWh used by day and 0.3 exported, after 1 kWh of solar export.
+    expect(m.stored).toBeCloseTo(0.75 * (1.7 * 0.3 + 0.3 * 0.05 - 2 * (0.1 / USUAL_EFFICIENCY)), 3);
+    expect(m.solar).toBeCloseTo(0.5 * 0.3 + 1 * 0.05 + 0.25 * (1.7 * 0.3 + 0.3 * 0.05), 3);
     expect(m.solar + m.stored).toBeCloseTo(m.saved, 6);
   });
 
-  it('takes the usual share when nothing was charged in a period', async () => {
+  it('prices a day that gives out more than it took in by a longer period', async () => {
     const { costs, send } = setup('2026-01-15T12:00+01:00');
-    await send(run('2026-01-14T22:00+01:00', 1, { batteryW: 5000, gridW: 5000 }));
-    await send(run('2026-01-15T10:00+01:00', 1, { batteryW: -1000, loadW: 1000 }));
-    expect(money(await costs('2026-01-15T00:00+01:00', '2026-01-01T00:00+01:00'))).toMatchObject({ solar: 0, stored: 0.3 });
+    await send(run('2026-01-10T22:00+01:00', 1, { batteryW: 9000, gridW: 9000 }));
+    await send(run('2026-01-15T08:00+01:00', 1, { pvW: 1000, batteryW: 1000 })); // on its own: all solar
+    await send(run('2026-01-15T09:00+01:00', 2, { batteryW: -2000, loadW: 2000 }));
+    const { periods } = await costs('2026-01-15T00:00+01:00', '2026-01-12T00:00+01:00', '2026-01-01T00:00+01:00');
+    const stored = 0.9 * 4 * (0.3 - 0.1 / USUAL_EFFICIENCY);
+    for (const p of periods) {
+      expect(p.money!.stored).toBeCloseTo(stored, 3);
+      expect(p.money!.solar).toBeCloseTo(0.1 * 4 * 0.3, 3);
+    }
+    // The same when no period asked for explains it.
+    expect(money(await costs('2026-01-15T00:00+01:00')).stored).toBeCloseTo(stored, 3);
+  });
+
+  it('measures what storing loses once there is a month of it', async () => {
+    const cycles = async (days: number, out: number) => {
+      const { costs, send } = setup('2026-03-10T00:00+01:00');
+      for (let d = 0; d < days; d++) {
+        const start = at('2026-03-10T00:00+01:00') - (d + 1) * DAY;
+        await send(run(start + HOUR, 1, { batteryW: 1000, gridW: 1000 }));
+        await send(run(start + 12 * HOUR, 1, { batteryW: -out, loadW: out }));
+      }
+      return money(await costs('2026-01-01T00:00+01:00')).stored / days / (out / 1000);
+    };
+    expect(await cycles(31, 800)).toBeCloseTo(0.3 - 0.1 / 0.8, 3);
+    expect(await cycles(31, 300)).toBeCloseTo(0.3 - 0.1 / 0.75, 3); // nothing sane loses that much
+    expect(await cycles(20, 800)).toBeCloseTo(0.3 - 0.1 / USUAL_EFFICIENCY, 3);
   });
 
   it('shows energy and no money without a tariff', async () => {
@@ -166,6 +200,7 @@ describe('costs', () => {
   it('reaches back to January while it is still last year somewhere', () => {
     expect(firstDay(at('2026-01-01T05:00Z'))).toBeLessThan(at('2025-01-01T00:00-08:00'));
     expect(firstDay(at('2025-12-31T11:00Z'))).toBeLessThan(at('2025-12-29T00:00+14:00'));
+    expect(firstDay(at('2026-01-03T00:00Z'))).toBe(at('2025-11-24T00:00Z'));
   });
 });
 

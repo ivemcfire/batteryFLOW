@@ -8,7 +8,10 @@ import { usePoll } from './usePoll.ts';
 const LATE_MS = 86_400_000;
 const REFRESH_MS = 5 * 60_000;
 
-const kwh = (v: number) => v.toFixed(v < 99.95 ? 1 : 0);
+const kwh = (v: number) => {
+  const digits = v < 99.95 ? 1 : 0;
+  return v.toLocaleString('en', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+};
 
 type Money = NonNullable<PeriodCosts['money']>;
 /** The amounts of one period as shown. Large ones go without cents, and the parts still add up to the total. */
