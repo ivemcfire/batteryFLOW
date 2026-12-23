@@ -1,77 +1,180 @@
 import { ForecastDay, PackDetails, Sample } from '@batteryflow/contract';
-import { describe, expect, it } from 'vitest';
-import { dayOf, details, House } from '../src/house.ts';
-import { past } from '../src/past.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { DAY_MS, dayOf, hourOf } from '../src/clock.ts';
+import { House } from '../src/house.ts';
+import { fillBefore, past } from '../src/past.ts';
 import { forecast } from '../src/weather.ts';
 
-const START = 1_800_000_000_000;
+const MIN = 60_000;
+const STEP = 5 * MIN;
+const JANUARY = Date.UTC(2027, 0, 11);
+const JULY = Date.UTC(2026, 6, 6);
+const house = new House();
+const week = (start: number) => Array.from({ length: 7 * 288 }, (_, i) => house.sample(start + i * STEP));
+const seasons = [['January', week(JANUARY)], ['July', week(JULY)]] as const;
+const kwh = (samples: Sample[], of: (s: Sample) => number) => samples.reduce((sum, s) => sum + of(s), 0) / 12_000;
 
-describe('house', () => {
-  const house = new House(START);
-  const day = Array.from({ length: 1440 }, (_, i) => house.sample(START + i * 60_000));
+it('keeps the clock of the house, summer time included', () => {
+  expect(hourOf(Date.UTC(2026, 2, 29, 0, 59))).toBeCloseTo(2.98, 1);
+  expect(hourOf(Date.UTC(2026, 2, 29, 1))).toBe(4);
+  expect(hourOf(Date.UTC(2026, 9, 25, 0, 59))).toBeCloseTo(3.98, 1);
+  expect(hourOf(Date.UTC(2026, 9, 25, 1))).toBe(3);
+  expect(dayOf(Date.UTC(2026, 6, 1, 21))).toBe(dayOf(Date.UTC(2026, 6, 2, 3)));
+});
 
-  it('always produces samples the contract accepts', () => {
-    for (const s of day) expect(Sample.safeParse(s).success).toBe(true);
-  });
-
-  it('tells details that fit the sample', () => {
-    const { packs } = day[720]!;
-    for (const [i, d] of details(day[720]!).entries()) {
-      expect(PackDetails.safeParse(d).success).toBe(true);
-      expect([d.id, Math.min(...d.cells as number[]), Math.max(...d.cells as number[])]).toEqual([packs[i]!.id, packs[i]!.cellMinV, packs[i]!.cellMaxV]);
+describe.each(seasons)('house in %s', (name, samples) => {
+  it('always produces samples the contract accepts, and never lets a pack drop out', () => {
+    for (const s of samples) {
+      expect(Sample.safeParse(s).success).toBe(true);
+      expect(s.packs).toHaveLength(5);
     }
   });
 
   it('balances power: solar + grid = house + battery', () => {
-    for (const s of day) expect(s.pvW + s.gridW).toBe(s.loadW + s.batteryW);
+    for (const s of samples) expect(s.pvW + s.gridW).toBe(s.loadW + s.batteryW);
   });
 
-  it('charges and discharges over a day', () => {
-    const socs = day.map((s) => s.soc);
-    expect(Math.max(...socs) - Math.min(...socs)).toBeGreaterThan(15);
-  });
-
-  it('charges the car only from a well-charged battery, on most days but never all day', () => {
-    const week = new House(START);
-    const samples = Array.from({ length: 7 * 288 }, (_, i) => week.sample(START + i * 300_000));
-    const charging = samples.filter((s) => s.evW! > 0);
-    expect(charging.length / samples.length).toBeGreaterThan(0.08);
-    expect(charging.length / samples.length).toBeLessThan(0.4);
-    for (const s of charging) {
-      expect(s.soc).toBeGreaterThanOrEqual(64);
-      expect(s.loadW).toBeGreaterThan(s.evW!);
+  it('has packs that agree with the battery as a whole', () => {
+    for (const s of samples) {
+      expect(Math.abs(s.packs.reduce((sum, p) => sum + p.voltage * p.current, 0) - s.batteryW)).toBeLessThan(3);
+      expect(s.packs.reduce((sum, p) => sum + p.soc, 0) / 5).toBeCloseTo(s.soc, 0);
     }
   });
 
-  it('agrees with a house started later, so a restart leaves no visible step', () => {
-    const later = new House(START + 12 * 3_600_000).sample(START + 12 * 3_600_000);
-    expect(Math.abs(later.soc - day[720]!.soc)).toBeLessThan(5);
+  it('moves its level by what goes in and out, less what storing loses', () => {
+    const { soc } = samples[0]!;
+    const stored = kwh(samples, (s) => Math.max(0, s.batteryW)) * 0.95 + kwh(samples, (s) => Math.min(0, s.batteryW)) / 0.95;
+    expect(samples.at(-1)!.soc - soc).toBeCloseTo((stored / 25.6) * 100, -1);
   });
+
+  it('tells details that fit the sample, with nothing missing', () => {
+    for (const s of samples.filter((_, i) => i % 7 === 0)) {
+      for (const [i, d] of house.details(s.ts).entries()) {
+        const p = s.packs[i]!;
+        expect(PackDetails.safeParse(d).success).toBe(true);
+        const cells = d.cells as number[];
+        expect([d.id, cells.length, Math.min(...cells), Math.max(...cells)]).toEqual([p.id, 16, p.cellMinV, p.cellMaxV]);
+        expect(Math.abs(cells.reduce((a, b) => a + b) - p.voltage)).toBeLessThan(0.006);
+        expect(d.remainingAh).toBeCloseTo((p.soc / 100) * p.capacityAh, 1);
+        expect(d.temps[2]!.c).toBeGreaterThan(d.temps[0]!.c);
+        expect(d.balancing!.on).toBe(p.soc > 95);
+        if (d.balancing!.on) expect(d.balancing).toMatchObject({ currentA: expect.any(Number), percent: expect.any(Number) });
+        expect(d.heating).toBe(p.tempC < 5);
+        expect(d.cycles).toBeGreaterThan(100);
+        const gap = p.cellMaxV! - p.cellMinV!;
+        if (p.soc < 90) expect(gap).toBeLessThan(0.015);
+        if (p.soc > 99.5) expect(gap).toBeGreaterThan(0.025);
+      }
+    }
+  });
+
+  it('charges the car every day, for a few hours', () => {
+    for (let d = 0; d < 6; d++) {
+      const charging = samples.filter((s) => dayOf(s.ts) === dayOf(samples[0]!.ts) + 1 + d && s.evW! > 0);
+      expect(kwh(charging, (s) => s.evW!), name).toBeGreaterThan(4);
+      expect(kwh(charging, (s) => s.evW!), name).toBeLessThan(10);
+    }
+  });
+});
+
+it('buys at night in winter, and sells in summer', () => {
+  const [january, july] = seasons.map(([, samples]) => samples) as [Sample[], Sample[]];
+  const night = (s: Sample) => hourOf(s.ts) >= 23 || hourOf(s.ts) < 7;
+  const intoBattery = (s: Sample) => Math.max(0, Math.min(s.gridW, s.batteryW));
+  expect(kwh(january.filter(night), intoBattery)).toBeGreaterThan(20);
+  expect(kwh(january.filter((s) => !night(s)), intoBattery)).toBeLessThan(0.1);
+  expect(kwh(july, intoBattery)).toBeLessThan(0.1);
+  expect(kwh(july, (s) => Math.max(0, -s.gridW))).toBeGreaterThan(50);
+  expect(kwh(july, (s) => s.pvW)).toBeGreaterThan(2 * kwh(january, (s) => s.pvW));
+});
+
+it('depends on nothing but the time', () => {
+  const moments = [JANUARY + 12_345_000, JULY, JANUARY + 10_000, JULY + 86_390_000, JULY - 100 * DAY_MS];
+  for (const ts of moments) {
+    expect(house.sample(ts)).toEqual(new House().sample(ts));
+    expect(house.details(ts)).toEqual(new House().details(ts));
+  }
 });
 
 describe('weather', () => {
   it('forecasts a week the contract accepts, starting on the given day', () => {
-    const week = forecast(dayOf(START));
-    expect(week).toHaveLength(7);
-    expect(week[0]!.date).toBe('2027-01-15');
-    for (const d of week) {
+    const days = forecast(dayOf(JANUARY));
+    expect(days).toHaveLength(7);
+    expect(days[0]!.date).toBe('2027-01-11');
+    for (const d of days) {
       expect(ForecastDay.safeParse(d).success).toBe(true);
       expect(d.lowC).toBeLessThan(d.highC);
     }
   });
 
   it('does not change its mind about a day', () => {
-    expect(forecast(dayOf(START) + 1)[0]).toEqual(forecast(dayOf(START))[1]);
+    expect(forecast(dayOf(JANUARY) + 1)[0]).toEqual(forecast(dayOf(JANUARY))[1]);
   });
+
+  it('is warmer in summer', () => expect(forecast(dayOf(JULY))[3]!.highC).toBeGreaterThan(forecast(dayOf(JANUARY))[3]!.highC + 8));
 });
 
 it('recreates the past in even steps, finer when it is short', () => {
   const minutes = (from: number, to: number) => {
-    const ts = [...past(from, to)].flat().map((s) => s.ts);
+    const ts = [...past(house, from, to)].flat().map((s) => s.ts);
     expect(ts[0]).toBeGreaterThan(from);
     expect(ts.at(-1)).toBeLessThan(to);
-    return new Set(ts.slice(1).map((t, i) => (t - ts[i]!) / 60_000));
+    return new Set(ts.slice(1).map((t, i) => (t - ts[i]!) / MIN));
   };
-  expect(minutes(START - 6 * 3_600_000, START)).toEqual(new Set([1]));
-  expect(minutes(START - 5 * 86_400_000, START)).toEqual(new Set([5]));
+  expect(minutes(JULY - 6 * 60 * MIN, JULY)).toEqual(new Set([1]));
+  expect(minutes(JULY - 5 * DAY_MS, JULY)).toEqual(new Set([5]));
+});
+
+it('has the same energy in coarse samples as in fine ones', () => {
+  const day = (step: number) => Array.from({ length: DAY_MS / step }, (_, i) => house.sample(JULY - 3 * 3_600_000 + (i + 1) * step)); // from local midnight
+  for (const field of ['pvW', 'loadW', 'evW'] as const) {
+    const total = (step: number) => day(step).reduce((sum, s) => sum + s[field]!, 0) * step / 3.6e9;
+    expect(Math.abs(total(STEP) - total(10_000)) / total(10_000), field).toBeLessThan(0.05);
+  }
+});
+
+describe('filling in the past', () => {
+  function platform(held: number[], failOn = 0) {
+    let sends = 0;
+    return {
+      held,
+      sends: () => sends,
+      oldest: async () => (held.length > 0 ? Math.min(...held) : null),
+      send: async (samples: Sample[]) => {
+        if (++sends === failOn) throw new Error('down');
+        expect(samples.map((s) => s.ts)).toEqual(samples.map((s) => s.ts).toSorted((a, b) => a - b));
+        held.push(...samples.map((s) => s.ts));
+      },
+    };
+  }
+  const from = JULY - 4 * DAY_MS;
+  const complete = (held: number[]) => {
+    const ts = held.toSorted((a, b) => a - b);
+    expect(new Set(ts).size).toBe(ts.length); // nothing twice
+    expect(ts[0]).toBe(from + STEP);
+    expect(Math.max(...ts.slice(1).map((t, i) => t - ts[i]!))).toBe(STEP);
+  };
+
+  it('goes back from the first sample held, and does nothing the next time', async () => {
+    const p = platform([JULY + 10_000]);
+    expect(await fillBefore(p, house, from, 0, 0)).toBe(3); // 1152 in batches of 500
+    complete(p.held);
+    expect(await fillBefore(p, house, from, 0, 0)).toBe(0);
+    expect(await fillBefore(p, house, from + 5 * DAY_MS, 0, 0)).toBe(0);
+  });
+
+  it('carries on after a failure, without a hole', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const p = platform([JULY], 2);
+    await fillBefore(p, house, from, 0, 0);
+    complete(p.held);
+    expect(log).toHaveBeenCalledOnce();
+  });
+
+  it('waits for the first live sample', async () => {
+    const p = platform([]);
+    setTimeout(() => p.held.push(JULY), 20);
+    await fillBefore(p, house, from, 0, 5);
+    complete(p.held);
+  });
 });

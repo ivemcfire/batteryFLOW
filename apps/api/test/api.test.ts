@@ -22,8 +22,10 @@ function setup(publicTenants = ['demo']) {
   const send = (key: string, samples: unknown[], forecast?: unknown[]) => sendAll(key, { samples, forecast });
   const newest = (key: string) =>
     app.inject({ method: 'GET', url: '/api/v1/ingest/newest', headers: { authorization: `Bearer ${key}` } });
+  const oldest = (key: string) =>
+    app.inject({ method: 'GET', url: '/api/v1/ingest/oldest', headers: { authorization: `Bearer ${key}` } });
   const get = (url: string) => app.inject({ method: 'GET', url });
-  return { registry, store, sendAll, send, newest, get };
+  return { registry, store, sendAll, oldest, send, newest, get };
 }
 
 describe('ingest', () => {
@@ -45,6 +47,17 @@ describe('ingest', () => {
     expect((await newest('demo-key')).json()).toEqual({ ts: NOW - MIN });
     expect((await newest('acme-key')).json()).toEqual({ ts: null });
     expect((await newest('wrong')).statusCode).toBe(401);
+  });
+
+  it('refuses samples older than what is kept, and tells a site its own oldest', async () => {
+    const { oldest, send } = setup();
+    expect((await oldest('demo-key')).json()).toEqual({ ts: null });
+    expect((await send('demo-key', [sample(NOW - 401 * 24 * 60 * MIN)])).statusCode).toBe(400);
+    await send('demo-key', [sample(NOW)]);
+    await send('demo-key', [sample(NOW - 60 * MIN)]);
+    expect((await oldest('demo-key')).json()).toEqual({ ts: NOW - 60 * MIN });
+    expect((await oldest('acme-key')).json()).toEqual({ ts: null });
+    expect((await oldest('wrong')).statusCode).toBe(401);
   });
 
   it('accepts older samples without moving latest backwards', async () => {

@@ -32,6 +32,7 @@ describe.each(stores)('%s store', (_name, open) => {
     const store = open();
     const id = site();
     expect(await store.latest('a', id)).toBeNull();
+    expect(await store.oldest('a', id)).toBeNull();
     expect(await store.history('a', id, END - 60 * MIN, END, 5 * MIN)).toEqual([]);
     const energy = await store.energy('a', id, END - 60 * MIN, END);
     expect(energy.since).toBeNull();
@@ -45,6 +46,7 @@ describe.each(stores)('%s store', (_name, open) => {
     await flush();
     const { since, kwh } = await store.energy('a', id, END - 60 * MIN, END);
     expect(since).toBe(END - 59 * MIN);
+    expect(await store.oldest('a', id)).toBe(END - 59 * MIN);
     expect(kwh).toMatchObject({
       produced: expect.closeTo(6), used: expect.closeTo(2.4), exported: expect.closeTo(1.2), imported: 0,
       charged: expect.closeTo(2.4), discharged: 0, car: expect.closeTo(0.6),

@@ -1,130 +1,189 @@
 import type { Pack, PackDetails, Sample } from '@batteryflow/contract';
-import { noise } from './noise.ts';
-import { daylight } from './weather.ts';
+import { DAY_MS, dayOf, hourOf, summerness } from './clock.ts';
+import { noise, smooth } from './noise.ts';
+import { daylight, outdoorC } from './weather.ts';
 
-// An invented house: 8 kWp of solar, three 280 Ah packs and an electric car. Not modelled on a real site.
-const PACKS = 3;
-const PACK_AH = 280;
-const NOMINAL_V = 51.2;
-const CAPACITY_WH = PACKS * PACK_AH * NOMINAL_V;
-const MIN_SOC = 20;
-const MAX_BATTERY_W = 6000;
-const UTC_OFFSET_H = 2;
-
-// The car charger is a smart load: the inverter switches it on when the battery is well charged and off when it is not.
-const EV_W = 3600;
-const EV_ON_SOC = 80;
-const EV_OFF_SOC = 65;
-const EV_DAILY_WH = 18_000; // the car is full after this much
-
-/** Noise that changes smoothly, with one independent value per `periodMs`. */
-function smooth(ts: number, periodMs: number, seed: number) {
-  const x = ts / periodMs;
-  const i = Math.floor(x);
-  const f = x - i;
-  return noise(i + seed) * (1 - f) + noise(i + 1 + seed) * f;
-}
-
-/** Whole days since 1970 in the house's own time. */
-export const dayOf = (ts: number) => Math.floor((ts / 3_600_000 + UTC_OFFSET_H) / 24);
-
-const bump = (h: number, centre: number, width: number) => Math.exp(-(((h - centre) / width) ** 2));
-
-function solarW(ts: number, hour: number) {
-  const sun = Math.max(0, Math.sin(((hour - 6.5) / 12) * Math.PI));
-  return hour < 6.5 || hour > 18.5 ? 0 : 8000 * daylight(dayOf(ts)) * sun ** 1.3 * (0.55 + 0.45 * smooth(ts, 25 * 60_000, 1));
-}
-
-function houseW(ts: number, hour: number) {
-  const shape = 320 + 1300 * bump(hour, 7.5, 1.1) + 700 * bump(hour, 13, 1.6) + 2300 * bump(hour, 19.5, 2);
-  return shape * (0.75 + 0.5 * smooth(ts, 8 * 60_000, 7919));
-}
-
-export class House {
-  #soc = 60;
-  #ts: number;
-  #evOn = false;
-  #evDay = 0;
-  #evWh = 0;
-
-  /** Starts two weeks early, so even after dull days the battery level has settled by `start`. */
-  constructor(start: number) {
-    this.#ts = start - 14 * 86_400_000;
-    while (this.#ts < start - 60_000) this.sample(this.#ts + 60_000);
-  }
-
-  /** Advances to `ts` and returns the state there. Time only moves forward. */
-  sample(ts: number): Sample {
-    const hours = Math.max(0, ts - this.#ts) / 3_600_000;
-    this.#ts = ts;
-    const hour = (ts / 3_600_000 + UTC_OFFSET_H) % 24;
-    const pvW = Math.round(solarW(ts, hour));
-    const evW = this.#carW(ts, hours);
-    const loadW = Math.round(houseW(ts, hour)) + evW;
-
-    let batteryW = Math.max(-MAX_BATTERY_W, Math.min(MAX_BATTERY_W, pvW - loadW));
-    if (batteryW > 0) batteryW *= Math.min(1, (100 - this.#soc) / 5); // tapers when nearly full
-    if (batteryW < 0 && this.#soc <= MIN_SOC) batteryW = 0;
-    batteryW = Math.round(batteryW);
-    this.#soc = Math.max(0, Math.min(100, this.#soc + ((batteryW * hours) / CAPACITY_WH) * 100));
-
-    const soc = round(this.#soc, 1);
-    return { ts, soc, pvW, loadW, batteryW, gridW: loadW + batteryW - pvW, evW, packs: packs(ts, this.#soc, batteryW) };
-  }
-
-  #carW(ts: number, hours: number) {
-    const day = dayOf(ts);
-    if (day !== this.#evDay) {
-      this.#evDay = day;
-      this.#evWh = 0; // driven since yesterday, so it can charge again
-    }
-    this.#evOn = this.#evWh < EV_DAILY_WH && this.#soc >= (this.#evOn ? EV_OFF_SOC : EV_ON_SOC);
-    if (!this.#evOn) return 0;
-    this.#evWh += EV_W * hours;
-    return EV_W - Math.round(120 * smooth(ts, 5 * 60_000, 104_729));
-  }
-}
-
-function packs(ts: number, soc: number, batteryW: number): Pack[] {
-  return Array.from({ length: PACKS }, (_, i) => {
-    const share = [0.35, 0.33, 0.32][i]!;
-    const packSoc = Math.max(0, Math.min(100, soc + [1.2, 0, -1.4][i]!));
-    const cell = 3.2 + 0.12 * (packSoc / 100) + 0.09 * Math.max(0, (packSoc - 92) / 8);
-    const spread = 0.004 + 0.003 * i + 0.022 * Math.max(0, (packSoc - 90) / 10);
-    const voltage = cell * 16;
-    return {
-      id: `pack-${i + 1}`,
-      soc: round(packSoc, 1),
-      capacityAh: PACK_AH,
-      voltage: round(voltage, 2),
-      current: round((batteryW * share) / voltage, 1),
-      tempC: round(19 + i * 0.8 + (Math.abs(batteryW) / MAX_BATTERY_W) * 5 + smooth(ts, 3_600_000, i), 1),
-      cellMinV: round(cell - spread / 2, 3),
-      cellMaxV: round(cell + spread / 2, 3),
-    };
-  });
-}
-
+// An invented house: 10 kWp of solar, five 100 Ah packs and an electric car. Not modelled on a real site.
+const PACKS = 5;
 const CELLS = 16;
-const FIRST_DAY = 20_000; // when the invented packs were installed
+const PACK_AH = 100;
+const CAPACITY_WH = PACKS * PACK_AH * 51.2;
+const MIN_SOC = 12;
+const MAX_BATTERY_W = 8000;
+/** Lost on the way in, and again on the way out. */
+const ONE_WAY = 0.95;
+const NIGHT_CHARGE_W = 3500;
+const EV_W = 3600;
 
-/** What the packs of a sample would tell about themselves: the cells lie between its lowest and highest. */
-export function details(sample: Sample): PackDetails[] {
-  return sample.packs.map((p, i) => {
-    const [min, max] = [p.cellMinV!, p.cellMaxV!];
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** The battery level moves on in steps of this. */
+const STEP_MS = 5 * MINUTE;
+/** The battery level is worked out from here on, so the same moment always gives the same sample. */
+const EPOCH = Date.UTC(2025, 0, 1);
+
+/** Hours with the night price in the demo's tariff. */
+const isCheap = (hour: number) => hour >= 23 || hour < 7;
+const bump = (hour: number, centre: number, width: number) => Math.exp(-(((hour - centre) / width) ** 2));
+
+/** Panels facing south at 30 degrees, at 44 degrees north. */
+function solarW(ts: number) {
+  const day = dayOf(ts);
+  const rad = Math.PI / 180;
+  const tilt = 23.44 * rad * Math.sin(((day - 79) / 365.25) * 2 * Math.PI);
+  const angle = (((ts % DAY_MS) / HOUR - 10.3) / 12) * Math.PI;
+  const height = Math.sin(44 * rad) * Math.sin(tilt) + Math.cos(44 * rad) * Math.cos(tilt) * Math.cos(angle);
+  const onPanel = Math.sin(14 * rad) * Math.sin(tilt) + Math.cos(14 * rad) * Math.cos(tilt) * Math.cos(angle);
+  if (height < 0.02) return 0;
+  const clear = 1.35 * 0.7 ** (height ** -0.678) * Math.max(0.08, onPanel);
+  const light = daylight(day);
+  const clouds = light === 1 ? 0.03 : 0.45;
+  return 10_000 * 0.78 * clear * light * (1 + clouds * (smooth(ts, 9 * MINUTE, 1) - 0.5));
+}
+
+/** Everything but the car. In winter a heat pump runs too. */
+function houseW(ts: number) {
+  const hour = hourOf(ts);
+  const cold = Math.max(0, 14 - outdoorC(dayOf(ts))) / 14;
+  const shape = 260 + 900 * bump(hour, 7.4, 0.9) + 450 * bump(hour, 13, 1.4) + 1500 * bump(hour, 19.6, 1.9)
+    + 520 * cold * (isCheap(hour) ? 0.7 : 1);
+  return shape * (0.7 + 0.6 * smooth(ts, 7 * MINUTE, 7919));
+}
+
+/** Every day the car takes what it was driven: at midday when there is sun for it, or else in the cheap hours. */
+function carW(ts: number) {
+  const day = dayOf(ts);
+  const hour = hourOf(ts);
+  const start = (daylight(day) >= 0.8 ? 12 : 1) + noise(day + 31);
+  const hours = (4500 + 4500 * noise(day + 63)) / EV_W;
+  return hour >= start && hour < start + hours ? EV_W - 120 * smooth(ts, 5 * MINUTE, 104_729) : 0;
+}
+
+/** What the battery takes (above zero) or gives at a moment, given how full it is. */
+function batteryW(ts: number, soc: number, surplus: number, car: number) {
+  const taper = Math.min(MAX_BATTERY_W, Math.max(120, ((100 - soc) / 10) * MAX_BATTERY_W));
+  const day = dayOf(ts + 8 * HOUR); // the day that follows the night
+  if (isCheap(hourOf(ts)) && summerness(day) < 0.3) {
+    // Room is left for the sun of a bright day.
+    return soc < (daylight(day) >= 0.8 ? 70 : 92) ? Math.min(taper, NIGHT_CHARGE_W) : 0;
+  }
+  // At night the car is charged from the grid, not out of the battery.
+  const wanted = isCheap(hourOf(ts)) ? surplus + car : surplus;
+  if (wanted >= 0) return soc < 100 ? Math.min(taper, wanted) : 0;
+  return soc > MIN_SOC ? Math.max(-MAX_BATTERY_W, wanted) : 0;
+}
+
+interface State {
+  soc: number;
+  /** Heat in the packs from recent use, in degrees. */
+  warm: number;
+  /** Energy taken out of the cells since the packs were installed. */
+  takenWh: number;
+}
+
+function powersAt(ts: number, soc: number) {
+  const pvW = Math.round(solarW(ts));
+  const evW = Math.round(carW(ts));
+  const loadW = Math.round(houseW(ts)) + evW;
+  const battery = Math.round(batteryW(ts, soc, pvW - loadW, evW));
+  return { pvW, loadW, evW, batteryW: battery + 0, gridW: loadW + battery - pvW };
+}
+
+function advance(s: State, power: number, ms: number): State {
+  const wh = (power * ms) / HOUR;
+  const stored = wh > 0 ? wh * ONE_WAY : wh / ONE_WAY;
+  const follow = ms / (2 * HOUR);
+  return {
+    soc: Math.max(0, Math.min(100, s.soc + (stored / CAPACITY_WH) * 100)),
+    warm: s.warm + ((Math.abs(power) / MAX_BATTERY_W) * 9 - s.warm) * follow,
+    takenWh: s.takenWh - Math.min(0, stored),
+  };
+}
+
+/** Its samples depend on nothing but the time, in whatever order they are asked for. */
+export class House {
+  /** The state at the start of each day in UTC. */
+  #days: State[] = [{ soc: 50, warm: 0, takenWh: 0 }];
+  #at = EPOCH;
+  #state = this.#days[0]!;
+
+  #stateAt(ts: number) {
+    const step = Math.max(EPOCH, Math.floor(ts / STEP_MS) * STEP_MS);
+    const day = Math.min(Math.floor((step - EPOCH) / DAY_MS), this.#days.length - 1);
+    if (step < this.#at || this.#at < EPOCH + day * DAY_MS) {
+      this.#at = EPOCH + day * DAY_MS;
+      this.#state = this.#days[day]!;
+    }
+    while (this.#at < step) {
+      const middle = this.#at + STEP_MS / 2;
+      this.#state = advance(this.#state, powersAt(middle, this.#state.soc).batteryW, STEP_MS);
+      this.#at += STEP_MS;
+      if ((this.#at - EPOCH) % DAY_MS === 0) this.#days[(this.#at - EPOCH) / DAY_MS] ??= this.#state;
+    }
+    return this.#state;
+  }
+
+  #look(ts: number) {
+    const begin = this.#stateAt(ts);
+    const powers = powersAt(ts, begin.soc);
+    const state = advance(begin, powers.batteryW, ts - Math.max(EPOCH, Math.floor(ts / STEP_MS) * STEP_MS));
+    return { powers, state, packs: packsAt(ts, state, powers.batteryW) };
+  }
+
+  sample(ts: number): Sample {
+    const { powers, state, packs } = this.#look(ts);
+    return { ts, soc: round(state.soc, 1), ...powers, packs: packs.map((p) => p.pack) };
+  }
+
+  /** What the packs tell about themselves at the same moment. */
+  details(ts: number): PackDetails[] {
+    return this.#look(ts).packs.map((p) => p.details);
+  }
+}
+
+/** Voltage of a resting cell by how full it is. */
+const RESTING = [[0, 2.9], [5, 3.1], [12, 3.2], [25, 3.25], [45, 3.285], [65, 3.3], [75, 3.325], [94, 3.34], [98, 3.375], [100, 3.44]] as const;
+function restingV(soc: number) {
+  const i = Math.max(1, RESTING.findIndex(([at]) => soc <= at));
+  const [[from, low], [to, high]] = [RESTING[i - 1]!, RESTING[i]!];
+  return low + ((soc - from) / (to - from)) * (high - low);
+}
+
+// No two packs are quite alike. The levels add up to 0 and the shares to 1, so that the packs agree with the battery.
+const LEVEL = [1.3, 0.5, -0.4, -1.8, 0.4];
+const SHARE = [0.212, 0.204, 0.2, 0.186, 0.198];
+
+function packsAt(ts: number, state: State, power: number): { pack: Pack; details: PackDetails }[] {
+  const day = ts / DAY_MS;
+  // Kept in a garage, which follows the weather slowly.
+  const garage = 6 + 0.6 * (outdoorC(Math.floor(day)) * (1 - (day % 1)) + outdoorC(Math.floor(day) + 1) * (day % 1));
+  return Array.from({ length: PACKS }, (_, i) => {
+    const id = `pack-${i + 1}`;
+    const soc = round(state.soc + LEVEL[i]! * Math.min(1, state.soc / 20, (100 - state.soc) / 8), 1);
+    const full = Math.max(0, (soc - 95) / 5);
+    const amps = (power * SHARE[i]!) / (restingV(soc) * CELLS);
+    const middle = restingV(soc) + amps * 0.0003;
+    const gap = 0.005 + 0.0015 * i + 0.034 * full ** 1.5;
     const [lowest, highest] = [(3 + i * 5) % CELLS, (10 + i * 3) % CELLS];
     const cells = Array.from({ length: CELLS }, (_, c) =>
-      c === lowest ? min : c === highest ? max : round(min + (max - min) * (0.25 + 0.5 * noise(c + i * CELLS)), 3));
-    const on = p.soc > 90;
+      round(middle + gap * (c === lowest ? -0.5 : c === highest ? 0.5 : 0.7 * (noise(c + i * CELLS) - 0.5)), 3));
+    const voltage = round(cells.reduce((a, b) => a + b, 0), 2);
+    const current = round((power * SHARE[i]!) / voltage, 2);
+    const tempC = round(garage + [0, 0.6, 1.1, 0.8, -0.5][i]! + state.warm, 1);
+    const on = full > 0;
     return {
-      id: p.id,
-      temps: [{ c: p.tempC }, { c: round(p.tempC + 0.6, 1) }, { name: 'MOS', c: round(p.tempC + 3 + Math.abs(p.current) / 20, 1) }],
-      cells,
-      remainingAh: round((p.soc / 100) * p.capacityAh, 1),
-      cycles: Math.max(0, Math.floor((dayOf(sample.ts) - FIRST_DAY) * 0.6)),
-      balancing: on ? { on, currentA: 0.8 } : { on },
+      pack: { id, soc, capacityAh: PACK_AH, voltage, current, tempC, cellMinV: Math.min(...cells), cellMaxV: Math.max(...cells) },
+      details: {
+        id,
+        temps: [{ c: tempC }, { c: round(tempC + 0.4 + 0.3 * noise(i), 1) }, { name: 'MOS', c: round(tempC + 1.8 + Math.abs(current) / 9, 1) }],
+        cells,
+        remainingAh: round((soc / 100) * PACK_AH, 1),
+        cycles: Math.floor(160 + (state.takenWh / CAPACITY_WH) * SHARE[i]! * PACKS),
+        balancing: on ? { on, currentA: round(0.4 + 1.2 * full, 1), percent: Math.round(20 + 70 * full) } : { on },
+        heating: tempC < 5,
+      },
     };
   });
 }
 
-const round = (value: number, digits: number) => Number(value.toFixed(digits));
+const round = (value: number, digits: number) => Number(value.toFixed(digits)) + 0;

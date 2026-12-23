@@ -1,4 +1,4 @@
-import { IngestRequest, type Costs, type ForecastDay, type Newest, type Packs, type SiteSummary } from '@batteryflow/contract';
+import { IngestRequest, type Costs, type ForecastDay, type Newest, type Oldest, type Packs, type SiteSummary } from '@batteryflow/contract';
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from 'fastify';
 import { promisify } from 'node:util';
 import { constants, gzip } from 'node:zlib';
@@ -10,7 +10,7 @@ import type { LoginConfig } from './login-config.ts';
 import { clientOf, rateLimit } from './rate-limit.ts';
 import { Busy, sharedReads } from './reads.ts';
 import { hashKey, type Site } from './sites.ts';
-import { ENERGY_STEP_MS, type Store } from './store.ts';
+import { ENERGY_STEP_MS, RETENTION_MS, type Store } from './store.ts';
 
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 const HistoryQuery = z.object({ hours: z.coerce.number().int().min(1).max(48).default(24) });
@@ -150,6 +150,11 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     return { ts: (await store.latest(site.tenant, site.id))?.ts ?? null };
   });
 
+  app.get('/api/v1/ingest/oldest', { onRequest: onlySites }, async (req): Promise<Oldest> => {
+    const site = sendingSite(req)!;
+    return { ts: await store.oldest(site.tenant, site.id) };
+  });
+
   app.post('/api/v1/ingest', { onRequest: onlySites, bodyLimit: 2 * 1024 * 1024 }, async (req, reply) => {
     const site = sendingSite(req)!;
     const body = IngestRequest.safeParse(req.body);
@@ -157,12 +162,15 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     if (body.data.samples.some((s) => s.ts > now() + MAX_CLOCK_SKEW_MS)) {
       return reply.code(400).send({ error: 'sample timestamp is in the future' });
     }
+    if (body.data.samples.some((s) => s.ts < now() - RETENTION_MS)) {
+      return reply.code(400).send({ error: 'sample is older than what is kept' });
+    }
     if (body.data.forecast) forecasts.set(site, body.data.forecast);
     const samples = body.data.samples.toSorted((a, b) => a.ts - b.ts);
     await store.append(site.tenant, site.id, samples);
     const { ts } = samples.at(-1)!;
     if (body.data.packs && ts >= (packs.get(site)?.ts ?? 0)) packs.set(site, { ts, packs: body.data.packs });
-    ledgers.get(site)!.stored(samples[0]!.ts);
+    ledgers.get(site)!.stored(samples[0]!.ts, ts);
     return { accepted: samples.length };
   });
 

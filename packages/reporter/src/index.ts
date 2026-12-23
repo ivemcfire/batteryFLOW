@@ -1,10 +1,11 @@
-import { MAX_BATCH, type ForecastDay, type Newest, type PackDetails, type Sample } from '@batteryflow/contract';
+import { MAX_BATCH, type ForecastDay, type Newest, type Oldest, type PackDetails, type Sample } from '@batteryflow/contract';
 
 const MINUTE = 60_000;
 
 /** What a site needs from the platform. */
 export interface Platform {
   newest(): Promise<number | null>;
+  oldest(): Promise<number | null>;
   send(samples: Sample[], forecast?: ForecastDay[], packs?: PackDetails[]): Promise<void>;
 }
 
@@ -29,15 +30,18 @@ export function gapBefore(now: number, newest: number | null, reachMs: number) {
  * sample held always marks how far the filling got, and a crash halfway loses nothing.
  */
 export class Reporter {
-  #platform: Platform;
+  #platform: Pick<Platform, 'newest' | 'send'>;
   #source: Source;
   #reachMs: number;
+  #firstReachMs: number;
   #newest: number | null | undefined; // undefined: not known, so ask
 
-  constructor(platform: Platform, source: Source, reachMs: number) {
+  /** `firstReachMs` is how far to go back when the platform holds nothing yet. */
+  constructor(platform: Pick<Platform, 'newest' | 'send'>, source: Source, reachMs: number, firstReachMs = reachMs) {
     this.#platform = platform;
     this.#source = source;
     this.#reachMs = reachMs;
+    this.#firstReachMs = firstReachMs;
   }
 
   /** Returns how many past samples were needed. */
@@ -45,7 +49,7 @@ export class Reporter {
     let filled = 0;
     try {
       if (this.#newest === undefined) this.#newest = await this.#platform.newest();
-      const gap = gapBefore(now, this.#newest, this.#reachMs);
+      const gap = gapBefore(now, this.#newest, this.#newest === null ? this.#firstReachMs : this.#reachMs);
       if (gap) {
         for await (const samples of this.#source.past(gap.from, gap.to)) {
           for (let i = 0; i < samples.length; i += MAX_BATCH) await this.#send(samples.slice(i, i + MAX_BATCH));
@@ -82,6 +86,7 @@ export function connect(apiUrl: string, key: string): Platform {
   };
   return {
     newest: async () => ((await call('/api/v1/ingest/newest')) as Newest).ts,
+    oldest: async () => ((await call('/api/v1/ingest/oldest')) as Oldest).ts,
     send: async (samples, forecast, packs) => {
       await call('/api/v1/ingest', { method: 'POST', body: JSON.stringify({ samples, forecast, packs }) });
     },

@@ -1,5 +1,5 @@
 import type { Sample } from '@batteryflow/contract';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gapBefore, Reporter } from '../src/index.ts';
 
 const NOW = 1_800_000_000_000;
@@ -48,6 +48,15 @@ describe('reporter', () => {
     expect(withPacks).toEqual([false, false, false, true]); // details are never of the past
     expect(held).toEqual(held.toSorted((a, b) => a - b));
     expect(held.at(-1)).toBe(NOW);
+  });
+
+  it('goes back less far when told to for an empty platform', async () => {
+    const sent: number[] = [];
+    const platform = { newest: async () => null, send: async (samples: Sample[]) => { sent.push(...samples.map((s) => s.ts)); } };
+    const past = vi.fn(() => []);
+    await new Reporter(platform, { live: async () => sample(NOW), past }, 24 * 60 * MIN, 60 * MIN).report(NOW);
+    expect(past).toHaveBeenCalledWith(NOW - 60 * MIN, NOW);
+    expect(sent).toEqual([NOW]);
   });
 
   it('sends only the live sample when nothing is missing', async () => {

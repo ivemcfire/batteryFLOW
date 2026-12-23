@@ -37,7 +37,8 @@ oidc:
 # Namespaces in this cluster whose edge agents may report to the API directly.
 edgeNamespaces: []
 
-# Days of past the simulated house invents when the database is empty.
+# Days of past the simulated house has. What is missing before its first stored sample is filled in slowly, once.
+# Keep it below the retention of the database.
 demoHistoryDays: 370
 
 # Telemetry database. Not reachable from outside the chart's own API.

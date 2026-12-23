@@ -22,7 +22,7 @@ flowchart LR
 | `packages/contract` | The one definition of what a site sends and a client reads |
 | `packages/reporter` | Sends samples and fills gaps; shared by everything that reports for a site |
 | `apps/api` | Takes in telemetry, serves it per tenant, exposes metrics on a separate port |
-| `apps/simulator` | An invented house that behaves like a real site, gaps and all |
+| `apps/simulator` | An invented house that behaves like a real site, with a year of invented past |
 | `apps/edge` | Runs at a real site: reads Home Assistant and reports. Cannot change anything there |
 | `apps/web` | The page |
 | `charts/batteryflow` | Helm chart: non-root, read-only filesystem, default-deny network policies |
@@ -34,16 +34,14 @@ invented prices:
 
 ```json
 "tariff": {
-  "currency": "EUR", "timeZone": "Europe/Berlin",
-  "day": 0.31, "night": 0.19, "export": 0.08,
-  "nightHours": [
-    { "from": "22:00", "to": "06:00", "months": [1, 2, 3, 10, 11, 12] },
-    { "from": "23:00", "to": "07:00", "months": [4, 5, 6, 7, 8, 9] }
-  ]
+  "currency": "EUR", "timeZone": "Europe/Athens",
+  "day": 0.29, "night": 0.17, "export": 0.07,
+  "nightHours": [{ "from": "23:00", "to": "07:00" }]
 }
 ```
 
-Prices are per kWh. `months` can be left out when the night hours are the same all year.
+Prices are per kWh. Where the night hours differ by season, there is an entry for each, with its `"months": [1, 2, 3]`.
+The simulator charges its battery in the hours above.
 
 Savings count energy when it is used. What is still in the battery is stock: neither a gain nor a loss.
 

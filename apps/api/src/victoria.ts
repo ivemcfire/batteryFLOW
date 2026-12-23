@@ -1,6 +1,6 @@
 import { Sample, type Pack, type Point } from '@batteryflow/contract';
 import { FLOWS, flowPowers, type Flow } from '@batteryflow/contract/flow';
-import { ENERGY_STEP_MS, noEnergy, type Store, type TakeStep } from './store.ts';
+import { ENERGY_STEP_MS, noEnergy, RETENTION_MS, type Store, type TakeStep } from './store.ts';
 
 // Field in the contract -> metric name. One time series per site, and per pack for the second list.
 const SITE = {
@@ -110,6 +110,11 @@ export class VictoriaStore implements Store {
     // A sample may have arrived while this was being looked up.
     if (!this.#latest.has(key)) this.#latest.set(key, found);
     return this.#latest.get(key)!;
+  }
+
+  async oldest(tenant: string, site: string) {
+    const [first] = await this.#query(`tfirst_over_time(${select(tenant, site, SITE.soc)}[${RETENTION_MS}ms])`, Date.now());
+    return first ? Math.round(Number(first.value![1]) * 1000) : null;
   }
 
   async history(tenant: string, site: string, from: number, to: number, stepMs: number) {
