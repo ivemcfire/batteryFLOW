@@ -4,3 +4,11 @@ export function noise(n: number) {
   x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
   return ((x ^ (x >>> 16)) >>> 0) / 0xffffffff;
 }
+
+/** Noise that changes smoothly, with one independent value per `period`. */
+export function smooth(at: number, period: number, seed: number) {
+  const x = at / period;
+  const i = Math.floor(x);
+  const f = x - i;
+  return noise(i + seed) * (1 - f) + noise(i + 1 + seed) * f;
+}

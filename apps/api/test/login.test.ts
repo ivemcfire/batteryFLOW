@@ -105,7 +105,7 @@ describe('provider reached from inside', () => {
 describe('tenant isolation', () => {
   // Every route that does not name a site. A new one has to be added here on purpose, or named in a path and tested below.
   const NOT_PER_SITE = [
-    'GET /healthz', 'GET /api/v1/me', 'GET /api/v1/sites', 'GET /api/v1/ingest/newest', 'POST /api/v1/ingest',
+    'GET /healthz', 'GET /api/v1/me', 'GET /api/v1/sites', 'GET /api/v1/ingest/newest', 'GET /api/v1/ingest/oldest', 'POST /api/v1/ingest',
     'GET /api/v1/auth/login', 'GET /api/v1/auth/callback', 'POST /api/v1/auth/logout',
   ].flatMap((r) => (r.startsWith('GET') ? [r, r.replace('GET', 'HEAD')] : [r]));
 

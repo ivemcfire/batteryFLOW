@@ -68,6 +68,11 @@ export interface Newest {
   ts: number | null;
 }
 
+/** The first sample held for the asking site, for a sender that fills in what came before it. */
+export interface Oldest {
+  ts: number | null;
+}
+
 export interface Point {
   ts: number;
   soc: number;

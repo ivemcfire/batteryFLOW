@@ -121,11 +121,13 @@ export class Ledger {
     this.#isNight = site.tariff ? nightOf(site.tariff) : () => false;
   }
 
-  /** To be told of every sample stored: one from a day that was over means that day has to be read again. */
-  stored(ts: number) {
-    const late = [...this.#closed.keys()].filter((start) => start + DAY_MS >= ts);
-    if (late.length === 0 && ts > this.#now() - CLOSE_MS) return;
-    for (const start of late) this.#closed.delete(start);
+  /** To be told of the first and last of any samples stored: a day that was over and got more is read again. */
+  stored(first: number, last: number) {
+    let late = first <= this.#now() - CLOSE_MS;
+    for (const start of this.#closed.keys()) {
+      if (start < last && start + DAY_MS >= first) late = this.#closed.delete(start);
+    }
+    if (!late) return;
     this.#version++;
     this.#settled = this.#now() + SETTLE_MS;
   }
@@ -137,11 +139,17 @@ export class Ledger {
     let start = firstDay(now);
     for (const old of this.#closed.keys()) if (old < start) this.#closed.delete(old);
     const days: Day[] = [];
-    for (let day; (day = this.#closed.get(start)); start += DAY_MS) days.push(day);
     while (start < end) {
+      const kept = this.#closed.get(start);
+      if (kept) {
+        days.push(kept);
+        start += DAY_MS;
+        continue;
+      }
       const version = this.#version;
-      const to = Math.min(end, start + PIECE * DAY_MS);
-      const read = await this.#read(start, to);
+      let to = start + DAY_MS;
+      while (to < end && to < start + PIECE * DAY_MS && !this.#closed.has(to)) to += DAY_MS;
+      const read = await this.#read(start, Math.min(end, to));
       days.push(...read);
       if (version === this.#version && now >= this.#settled) {
         for (const day of read) if (day.start + DAY_MS + CLOSE_MS <= now) this.#closed.set(day.start, day);

@@ -7,11 +7,16 @@ export const ENERGY_STEP_MS = 5 * 60_000;
 /** Takes the average power in one flow over one energy step that ended at `ts`. */
 export type TakeStep = (flow: Flow, ts: number, w: number) => void;
 
+/** How long the database keeps samples: `victoriametrics.retention` in the chart. */
+export const RETENTION_MS = 400 * 86_400_000;
+
 /** What the API needs from storage. Every call names the tenant. */
 export interface Store {
   /** Samples arrive oldest first. Storing one twice changes nothing. */
   append(tenant: string, site: string, samples: Sample[]): Promise<void>;
   latest(tenant: string, site: string): Promise<Sample | null>;
+  /** Time of the first sample held. */
+  oldest(tenant: string, site: string): Promise<number | null>;
   /** The latest sample, if that takes no query. */
   known(tenant: string, site: string): Sample | undefined;
   /** Averages over `stepMs`, each stamped with the end of its stretch. */
@@ -45,6 +50,10 @@ export class MemoryStore implements Store {
 
   async latest(tenant: string, site: string) {
     return this.known(tenant, site) ?? null;
+  }
+
+  async oldest(tenant: string, site: string) {
+    return this.#samples(tenant, site)[0]?.ts ?? null;
   }
 
   known(tenant: string, site: string) {

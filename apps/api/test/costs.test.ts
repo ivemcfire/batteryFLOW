@@ -231,4 +231,16 @@ describe('load', () => {
     }
     expect(asked(steps)).toEqual([[at('2026-03-10T00:00Z'), at('2026-03-10T12:15Z')]]);
   });
+
+  it('reads only the days that got something while the past is filled in backwards', async () => {
+    const { clock, costs, send, steps } = setup('2026-03-10T12:00Z');
+    await costs('2026-01-01T00:00Z');
+    await send(run('2026-03-06T00:00Z', 24, { loadW: 1000, gridW: 1000 }));
+    await send(run('2026-03-05T00:00Z', 24, { loadW: 1000, gridW: 1000 }));
+    steps.mockClear();
+    clock.now += 5 * MIN;
+    expect((await costs('2026-01-01T00:00Z')).periods[0]!.importedKwh).toBe(48);
+    expect(asked(steps)[0]![0]).toBeGreaterThanOrEqual(at('2026-03-04T00:00Z'));
+    expect(steps).toHaveBeenCalledTimes(2); // those days, and today
+  });
 });
