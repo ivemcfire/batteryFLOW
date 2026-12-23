@@ -90,7 +90,6 @@ summary { cursor: pointer; }
 .periods input:checked + span { background: var(--rule); color: var(--text); }
 .periods input:focus-visible + span { outline: 2px solid var(--house); }
 .scene { display: block; width: 100%; max-width: 540px; margin: 16px auto 12px; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.scene.compact { max-width: 440px; }
 .wire { stroke: var(--c); stroke-width: 3; stroke-opacity: 0.4; }
 .wire.active { stroke-opacity: 1; }
 .mover { fill: var(--c); }
