@@ -1,6 +1,6 @@
 import type { Energy, ForecastDay, Sample } from '@batteryflow/contract';
 import { useState, type ReactNode } from 'react';
-import { PERIODS, startOf, type Period } from './energy.ts';
+import { labelOf, PERIODS, periodStart, type Period } from './energy.ts';
 import { time } from './format.ts';
 import { CostCard } from './CostCard.tsx';
 import { PackLine } from './PackLine.tsx';
@@ -27,8 +27,10 @@ interface Props {
 /** The power flow with live figures and the totals for a period, the weather ahead, costs and packs. */
 export function Home({ base, title, simulated, stale, sample: s, forecast, now }: Props) {
   const [period, setPeriod] = useState<Period>('Today');
-  const from = startOf(period, now);
-  const { data: energy, failed } = usePoll<Energy>(`${base}/energy?from=${from}`, 60_000);
+  const from = periodStart(period, now, simulated);
+  const url = `${base}/energy?from=${from}`;
+  // Rolling totals move on every quarter of an hour, and stay on screen while they do.
+  const { data: energy, failed } = usePoll<Energy>(url, 60_000, simulated ? `${base} ${period}` : url);
   const counted = energy?.since != null ? energy : null;
   // Only shown when the totals are missing or do not cover the whole period.
   const status = counted
@@ -54,17 +56,17 @@ export function Home({ base, title, simulated, stale, sample: s, forecast, now }
           {PERIODS.map((p) => (
             <label key={p}>
               <input type="radio" name="period" className="hidden" checked={p === period} onChange={() => setPeriod(p)} />
-              <span>{p}</span>
+              <span>{labelOf(p, simulated)}</span>
             </label>
           ))}
         </fieldset>
-        <p className="note" role="status">{status && `${period} · ${status}`}</p>
+        <p className="note" role="status">{status && `${labelOf(period, simulated)} · ${status}`}</p>
 
         <PowerFlow sample={s} energy={counted && counted.kwh} />
       </section>
       <div className="side">
         <Weather days={upcoming(forecast, now)} now={now} />
-        <CostCard base={base} now={now} />
+        <CostCard base={base} simulated={simulated} now={now} />
         <PackLine packs={s.packs} />
       </div>
     </div>

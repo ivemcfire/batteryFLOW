@@ -217,8 +217,8 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     const site = readableSite(req);
     if (!site) return reply.code(404).send({ error: 'not found' });
     const query = CostsQuery.safeParse(req.query);
-    if (!query.success || query.data.from.some((from) => from > now() || from < firstDay(now()))) {
-      return reply.code(400).send({ error: 'from must be one to four times in this year, with commas between them' });
+    if (!query.success || query.data.from.some((from) => from > now() || from < firstDay(now(), site.simulated))) {
+      return reply.code(400).send({ error: `from must be one to four times in ${site.simulated ? 'the last year' : 'this year'}, with commas between them` });
     }
     const ledger = ledgers.get(site)!;
     const days = await read(site, 'costs', stepEnds(), anonymous(req), () => ledger.days());

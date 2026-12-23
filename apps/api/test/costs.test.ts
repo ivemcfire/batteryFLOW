@@ -25,7 +25,7 @@ const run = (from: string | number, hours: number, more: Partial<Sample>): Sampl
 function setup(now: string, site: Partial<Site> = { tariff }) {
   const clock = { now: at(now) };
   const store = new MemoryStore(400 * DAY);
-  const house: Site = { tenant: 'demo', id: 'house', name: 'House', simulated: true, keySha256: hashKey('k'), ...site };
+  const house: Site = { tenant: 'demo', id: 'house', name: 'House', simulated: false, keySha256: hashKey('k'), ...site };
   const { app } = buildApp({ sites: [house], store, publicTenants: ['demo'], now: () => clock.now });
   const steps = vi.spyOn(store, 'steps');
   const get = (...froms: (string | number)[]) =>
@@ -201,6 +201,49 @@ describe('costs', () => {
     expect(firstDay(at('2026-01-01T05:00Z'))).toBeLessThan(at('2025-01-01T00:00-08:00'));
     expect(firstDay(at('2025-12-31T11:00Z'))).toBeLessThan(at('2025-12-29T00:00+14:00'));
     expect(firstDay(at('2026-01-03T00:00Z'))).toBe(at('2025-11-24T00:00Z'));
+  });
+});
+
+describe('a simulated site', () => {
+  const simulated = { tariff, simulated: true };
+
+  it('adds up the last 24 hours to 365 days across January 1st, from the middle of a day', async () => {
+    const now = '2027-01-01T00:20+01:00';
+    const { costs, send } = setup(now, simulated);
+    const start = at('2027-01-01T00:15+01:00');
+    const hour = (from: number) => run(from, 1, { loadW: 1000, gridW: 1000 });
+    await send(hour(start - 365 * DAY - 30 * MIN)); // half of it before the year
+    await send(hour(start - 30 * DAY));
+    await send(hour(start - 7 * DAY - HOUR));
+    await send(hour(at('2026-12-31T21:30+01:00'))); // on both sides of the night price
+    const froms = [1, 7, 30, 365].map((d) => start - d * DAY);
+    const { periods } = await costs(...froms);
+    expect(periods.map((p) => p.importedKwh)).toEqual([1, 1, 3, 3.5]);
+    expect(periods[0]!.money!.cost).toBeCloseTo(0.5 * 0.3 + 0.5 * 0.1, 3);
+    expect(periods[3]!.money!.cost).toBeCloseTo(0.2 + 3 * 0.1 - 0.05, 3);
+  });
+
+  it('reaches back 365 days at any moment, and a real one does not', async () => {
+    for (const now of ['2026-06-15T00:00Z', '2026-06-15T12:07Z', '2027-01-01T00:01Z', '2026-12-31T23:59Z']) {
+      const year = at(now) - 365 * DAY - 15 * MIN;
+      expect((await setup(now, simulated).get(year)).statusCode).toBe(200);
+      expect((await setup(now, simulated).get(year - 3 * DAY)).statusCode).toBe(400);
+    }
+    expect((await setup('2026-06-15T12:07Z').get(at('2025-06-15T12:00Z'))).statusCode).toBe(400);
+  });
+
+  it('takes one query per refresh once its year is read, also as days pass', async () => {
+    const { clock, costs, send, steps } = setup('2027-01-01T12:00Z', simulated);
+    await send(run('2027-01-01T00:00Z', 1, { loadW: 1000 }));
+    clock.now += 61_000;
+    const ask = () => costs(...[1, 7, 30, 365].map((d) => Math.floor(clock.now / (15 * MIN)) * 15 * MIN - d * DAY));
+    await ask();
+    for (let i = 0; i < 30; i++) {
+      steps.mockClear();
+      clock.now += i % 2 ? 5 * MIN : HOUR;
+      await Promise.all([ask(), ask(), ask()]);
+      expect(steps).toHaveBeenCalledTimes(1);
+    }
   });
 });
 

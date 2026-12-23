@@ -43,6 +43,10 @@ invented prices:
 Prices are per kWh. Where the night hours differ by season, there is an entry for each, with its `"months": [1, 2, 3]`.
 The simulator charges its battery in the hours above.
 
+A real house is totalled by the calendar: today, this week, month and year. A site marked `"simulated": true` is there
+to be looked at, so its Day, Week, Month and Year are the last 24 hours and the last 7, 30 and 365 days. The simulator
+sees to it that any 24 hours have some of everything in them.
+
 Savings count energy when it is used. What is still in the battery is stock: neither a gain nor a loss.
 
 - **Solar** = solar used in the house, directly or out of the battery, at the price of the hour it is used, plus
@@ -54,7 +58,7 @@ Savings count energy when it is used. What is still in the battery is stock: nei
 
 Two approximations. The battery cannot tell its contents apart, so what comes out is split between solar and grid
 like what went in over the same period, or over a longer one when more came out than went in. And the efficiency is
-what came out over what went in since the start of the year, kept between 75% and 97%. Until there are 30 days of
+what came out over what went in since the start of the year (for a simulated site, over 365 days), kept between 75% and 97%. Until there are 30 days of
 readings it is taken to be 90%.
 
 ## From commit to cluster

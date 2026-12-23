@@ -68,24 +68,28 @@ describe.each(seasons)('house in %s', (name, samples) => {
     }
   });
 
-  it('charges the car every day, for a few hours', () => {
+  it('charges the car every day, at midday and at night', () => {
     for (let d = 0; d < 6; d++) {
       const charging = samples.filter((s) => dayOf(s.ts) === dayOf(samples[0]!.ts) + 1 + d && s.evW! > 0);
       expect(kwh(charging, (s) => s.evW!), name).toBeGreaterThan(4);
-      expect(kwh(charging, (s) => s.evW!), name).toBeLessThan(10);
+      expect(kwh(charging, (s) => s.evW!), name).toBeLessThan(15);
+      expect(charging.some((s) => hourOf(s.ts) > 12 && hourOf(s.ts) < 13)).toBe(true);
+      expect(charging.some((s) => hourOf(s.ts) >= 23 || hourOf(s.ts) < 2)).toBe(true);
     }
   });
 });
 
-it('buys at night in winter, and sells in summer', () => {
+it('buys for the battery at night only, and has a mild winter', () => {
   const [january, july] = seasons.map(([, samples]) => samples) as [Sample[], Sample[]];
   const night = (s: Sample) => hourOf(s.ts) >= 23 || hourOf(s.ts) < 7;
   const intoBattery = (s: Sample) => Math.max(0, Math.min(s.gridW, s.batteryW));
-  expect(kwh(january.filter(night), intoBattery)).toBeGreaterThan(20);
-  expect(kwh(january.filter((s) => !night(s)), intoBattery)).toBeLessThan(0.1);
-  expect(kwh(july, intoBattery)).toBeLessThan(0.1);
-  expect(kwh(july, (s) => Math.max(0, -s.gridW))).toBeGreaterThan(50);
-  expect(kwh(july, (s) => s.pvW)).toBeGreaterThan(2 * kwh(january, (s) => s.pvW));
+  for (const samples of [january, july]) {
+    expect(kwh(samples.filter(night), intoBattery)).toBeGreaterThan(20);
+    expect(kwh(samples.filter((s) => !night(s)), intoBattery)).toBeLessThan(0.1);
+  }
+  const ratio = kwh(july, (s) => s.pvW) / kwh(january, (s) => s.pvW);
+  expect(ratio).toBeGreaterThan(1.1);
+  expect(ratio).toBeLessThan(2);
 });
 
 it('depends on nothing but the time', () => {
@@ -111,7 +115,17 @@ describe('weather', () => {
     expect(forecast(dayOf(JANUARY) + 1)[0]).toEqual(forecast(dayOf(JANUARY))[1]);
   });
 
-  it('is warmer in summer', () => expect(forecast(dayOf(JULY))[3]!.highC).toBeGreaterThan(forecast(dayOf(JANUARY))[3]!.highC + 8));
+  it('is a little warmer in summer, and mild all year', () => {
+    expect(forecast(dayOf(JULY))[3]!.highC).toBeGreaterThan(forecast(dayOf(JANUARY))[3]!.highC + 3);
+    for (let d = 0; d < 366; d += 7) {
+      for (const { condition, highC, lowC } of forecast(dayOf(JANUARY) + d)) {
+        expect(condition).not.toBe('snow');
+        expect(highC).toBeGreaterThan(13);
+        expect(highC).toBeLessThan(33);
+        expect(lowC).toBeGreaterThan(4);
+      }
+    }
+  });
 });
 
 it('recreates the past in even steps, finer when it is short', () => {
