@@ -19,6 +19,8 @@ config:
     loadW: sensor.house_power
     batteryW: {entity: sensor.battery_discharge_power, scale: -1}
     gridW: sensor.grid_power
+    # Only for a house with a car charger: its entity, or 0 while it has none, which shows it as not charging.
+    # evW: 0
   packs: []
 
 # Where the pod may connect to, besides DNS. These are network policy egress rules.

@@ -19,7 +19,7 @@ export function toSample(config: Config, ts: number, lookup: Lookup): Sample | n
   const { soc, pvW, loadW, batteryW, gridW, evW } = config.site;
   const packs = config.packs.map(({ id, ...fields }) =>
     ({ id, ...Object.fromEntries(Object.entries(fields).map(([k, r]) => [k, read(r)])) }) as Pack);
-  const ev = evW && read(evW);
+  const ev = evW && read(evW); // stays 0 for a charger without an entity
   const pv = read(pvW);
   const load = read(loadW);
   const sample = Sample.safeParse({

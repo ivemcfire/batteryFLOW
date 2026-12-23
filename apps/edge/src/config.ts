@@ -7,9 +7,12 @@ const Reading = z.union([
 ]);
 export type Reading = z.infer<typeof Reading>;
 
+/** The entity of a car charger, or 0 for a charger that has none yet: it is reported, and as not charging. */
+const Charger = z.union([z.literal(0), Reading]);
+
 export const Config = z.object({
   homeAssistantUrl: z.url(),
-  site: z.object({ soc: Reading, pvW: Reading, loadW: Reading, batteryW: Reading, gridW: Reading, evW: Reading.optional() }),
+  site: z.object({ soc: Reading, pvW: Reading, loadW: Reading, batteryW: Reading, gridW: Reading, evW: Charger.optional() }),
   packs: z
     .array(z.object({
       id: z.string(),
@@ -23,5 +26,5 @@ export type Config = z.infer<typeof Config>;
 
 export function entitiesOf({ site, packs }: Config) {
   const readings = [...Object.values(site), ...packs.flatMap(({ id: _id, ...fields }) => Object.values(fields))];
-  return [...new Set(readings.flatMap((r) => r?.entity ?? []))];
+  return [...new Set(readings.flatMap((r) => (r ? r.entity : [])))];
 }

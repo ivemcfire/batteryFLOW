@@ -44,6 +44,33 @@ describe('sample', () => {
   it('takes a few watts below zero as zero', () => expect(sampleOf({ ...states, 's.pv': '-4' })?.pvW).toBe(0));
 });
 
+describe('car charger', () => {
+  const withCharger = (evW: unknown) => Config.parse({
+    homeAssistantUrl: 'http://ha.test',
+    site: { soc: 's.soc', pvW: 's.pv', loadW: 's.load', batteryW: { entity: 's.battery', scale: -1 }, gridW: 's.grid', evW },
+  });
+  const sample = (evW: unknown, extra = {}) => toSample(withCharger(evW), T, (e) => ({ ...states, ...extra })[e]);
+
+  it('is reported as 0 while it has no entity, and changes no other figure', () => {
+    const { evW, ...rest } = sample(0)!;
+    expect(evW).toBe(0);
+    expect(rest).toEqual(sample(undefined));
+    expect(entitiesOf(withCharger(0))).toEqual(entitiesOf(withCharger(undefined)));
+  });
+
+  it('is reported for the past too', () => {
+    const history = new Map(Object.entries(states).map(([e, state]) => [e, [{ ts: T, state }]]));
+    expect(replay(withCharger(0), history, T, T + 3 * MIN).map((s) => s.evW)).toEqual([0, 0]);
+  });
+
+  it('is read from its entity once there is one', () => {
+    expect(sample('s.car', { 's.car': '3600' })?.evW).toBe(3600);
+    expect(entitiesOf(withCharger('s.car'))).toContain('s.car');
+  });
+
+  it('takes no other fixed figure', () => expect(() => withCharger(500)).toThrow());
+});
+
 describe('replay', () => {
   it('carries each state forward, and leaves a gap where the inverter was unreachable', () => {
     const history = new Map(Object.entries(states).map(([e, state]) => [e, [{ ts: T, state }]]));

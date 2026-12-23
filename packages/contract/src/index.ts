@@ -24,7 +24,7 @@ export const Sample = z.object({
   loadW: z.number().min(0),
   batteryW: z.number(),
   gridW: z.number(),
-  evW: z.number().min(0).optional(), // left out by a site without a car charger
+  evW: z.number().min(0).optional(), // left out by a site without a car charger, 0 when it is not charging
   packs: z.array(Pack).max(32),
 });
 export type Sample = z.infer<typeof Sample>;
