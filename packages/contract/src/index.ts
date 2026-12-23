@@ -39,10 +39,27 @@ export const ForecastDay = z.object({
 });
 export type ForecastDay = z.infer<typeof ForecastDay>;
 
+/** What a pack can tell beyond its `Pack`. Only the newest is held, and whatever is missing is left out. */
+export const PackDetails = z.object({
+  id: Pack.shape.id,
+  temps: z.array(z.object({ name: z.string().min(1).max(16).optional(), c: Pack.shape.tempC })).max(16),
+  cells: z.array(z.number().min(0).max(5).nullable()).max(32), // in the pack's own order, null for one that is not known
+  remainingAh: z.number().min(0).optional(),
+  cycles: z.number().min(0).optional(),
+  balancing: z.object({
+    on: z.boolean(),
+    currentA: z.number().optional(),
+    percent: z.number().min(0).max(100).optional(),
+  }).optional(),
+  heating: z.boolean().optional(),
+});
+export type PackDetails = z.infer<typeof PackDetails>;
+
 export const MAX_BATCH = 500;
 export const IngestRequest = z.object({
   samples: z.array(Sample).min(1).max(MAX_BATCH),
   forecast: z.array(ForecastDay).max(14).optional(), // replaces the one held before
+  packs: z.array(PackDetails).max(32).optional(), // as of the newest sample sent along
 });
 export type IngestRequest = z.infer<typeof IngestRequest>;
 
@@ -81,6 +98,12 @@ export interface Costs {
   since: number | null;
   /** In the order they were asked for. */
   periods: PeriodCosts[];
+}
+
+/** The newest details of every pack. `ts` is null while there are none. */
+export interface Packs {
+  ts: number | null;
+  packs: PackDetails[];
 }
 
 /** Who the page is talking for. */

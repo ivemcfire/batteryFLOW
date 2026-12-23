@@ -1,8 +1,9 @@
 import type { ForecastDay, Me, Point, Sample, SiteSummary } from '@batteryflow/contract';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Account } from './Account.tsx';
 import { Home } from './Home.tsx';
-import { cellDelta, kw, packName, percent, time } from './format.ts';
+import { kw, percent, time } from './format.ts';
+import { Packs } from './Packs.tsx';
 import { TimeChart } from './TimeChart.tsx';
 import { usePoll } from './usePoll.ts';
 
@@ -10,8 +11,9 @@ const STALE_MS = 2 * 60_000;
 
 const VIEWS = { home: 'Home', energy: 'Energy', battery: 'Battery' } as const;
 type View = keyof typeof VIEWS;
-const viewFromHash = (): View => {
-  const name = location.hash.slice(1);
+/** `#battery/pack-1` is the Battery view at one pack. */
+const viewFrom = (hash: string): View => {
+  const name = hash.slice(1).split('/')[0]!;
   return name in VIEWS ? (name as View) : 'home';
 };
 
@@ -37,14 +39,24 @@ export function App() {
     return () => clearInterval(timer);
   }, []);
 
-  const [view, setView] = useState(viewFromHash);
+  const [hash, setHash] = useState(location.hash);
+  const view = viewFrom(hash);
+  const left = useRef(new Map<View, number>()); // how far down each view was when it was left
   useEffect(() => {
-    const update = () => setView(viewFromHash());
+    const update = (e: HashChangeEvent) => {
+      left.current.set(viewFrom(new URL(e.oldURL).hash), scrollY);
+      setHash(location.hash);
+    };
     addEventListener('hashchange', update);
     return () => removeEventListener('hashchange', update);
   }, []);
 
   const s = latest.data;
+  const ready = s !== null;
+  useLayoutEffect(() => {
+    // The Battery view finds its own place, at the pack in the address.
+    if (ready && view !== 'battery') scrollTo(0, left.current.get(view) ?? 0);
+  }, [ready, view]);
   const stale = s !== null && now - s.ts > STALE_MS;
 
   const nav = (
@@ -91,7 +103,7 @@ export function App() {
           {view === 'energy' && (history.data && history.data.length > 1
             ? <History points={history.data} />
             : <p className="card">{history.failed ? 'History cannot be loaded. Retrying.' : 'Not enough history yet.'}</p>)}
-          {view === 'battery' && (s.packs.length > 0 ? <Packs sample={s} /> : <p className="card">This system does not report its packs separately.</p>)}
+          {view === 'battery' && (s.packs.length > 0 ? <Packs key={base} base={base!} sample={s} hash={hash} /> : <p className="card">This system does not report its packs separately.</p>)}
           <p className="note">Last reading {time(s.ts)}</p>
         </>
       )}
@@ -138,33 +150,5 @@ function History({ points }: { points: Point[] }) {
         </div>
       </details>
     </>
-  );
-}
-
-function Packs({ sample }: { sample: Sample }) {
-  return (
-    <section className="card">
-      <h2>Battery packs</h2>
-      <div className="scroll">
-        <table className="packs">
-          <thead>
-            <tr><th>Pack</th><th>Charge</th><th>Voltage</th><th>Current</th><th>Temperature</th><th>Cell difference</th></tr>
-          </thead>
-          <tbody>
-            {sample.packs.map((p) => (
-              <tr key={p.id}>
-                <th scope="row">{packName(p.id)}</th>
-                <td data-label="Charge">{percent(p.soc)}</td>
-                <td data-label="Voltage">{p.voltage.toFixed(1)} V</td>
-                <td data-label="Current">{p.current.toFixed(1)} A</td>
-                <td data-label="Temperature">{p.tempC.toFixed(1)} °C</td>
-                <td data-label="Cell difference">{cellDelta(p) === null ? '–' : `${cellDelta(p)} mV`}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="note">Cell difference is the gap between a pack's highest and lowest cell. A small, steady gap is healthy.</p>
-    </section>
   );
 }

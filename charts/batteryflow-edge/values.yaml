@@ -22,6 +22,19 @@ config:
     # Only for a house with a car charger: its entity, or 0 while it has none, which shows it as not charging.
     # evW: 0
   packs: []
+  # packs:
+  #   - id: pack-1
+  #     soc: sensor.pack_1_soc # and capacityAh, voltage, current, tempC; cellMinV and cellMaxV if it has them
+  #     # Shown on the pack's own page. Everything here can be left out.
+  #     details:
+  #       temps: [{reading: sensor.pack_1_temperature}, {name: MOS, reading: sensor.pack_1_mosfet_temperature}]
+  #       cells: [sensor.pack_1_cell_1, sensor.pack_1_cell_2]
+  #       remainingAh: sensor.pack_1_remaining
+  #       cycles: sensor.pack_1_cycles
+  #       balancing: sensor.pack_1_balancer_status
+  #       balancingA: sensor.pack_1_balancing_current
+  #       balancingPercent: sensor.pack_1_balancing_duty
+  #       heating: binary_sensor.pack_1_heating
 
 # Where the pod may connect to, besides DNS. These are network policy egress rules.
 egress: []

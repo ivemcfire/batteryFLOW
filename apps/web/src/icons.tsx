@@ -15,3 +15,15 @@ export const ARROWS = {
   down: <path d="M8 1v13M3 9l5 5 5-5" />,
   up: <path d="M8 15V2M3 7l5-5 5 5" />,
 };
+
+/** Solid icons for the figures of a pack, on a grid of 24 by 24. */
+export const STATS = {
+  voltage: ICONS.grid,
+  current: <path d="M2 9.7h12V4l8 8-8 8v-5.7H2Z" />,
+  power: <path d="M7 2h2.6v5h4.8V2H17v5h2v5a7 7 0 0 1-5.7 6.9V22h-2.6v-3.1A7 7 0 0 1 5 12V7h2Z" />,
+  soc: ICONS.battery,
+  remaining: <path d="M12 1.5S4.5 10 4.5 15a7.5 7.5 0 0 0 15 0C19.5 10 12 1.5 12 1.5Z" />,
+  cycles: <path d="M12 3a9 9 0 0 1 7.5 4L22 4.5V12h-7.5l2.9-2.9A6.2 6.2 0 0 0 5.9 11H3.1A9 9 0 0 1 12 3ZM12 21a9 9 0 0 1-7.5-4L2 19.5V12h7.5l-2.9 2.9A6.2 6.2 0 0 0 18.1 13h2.8A9 9 0 0 1 12 21Z" />,
+  average: <path d="M3 12h4v9H3ZM10 4h4v17h-4ZM17 8h4v13h-4Z" />,
+  delta: <path d="M12 1.5 6 9h12ZM12 22.5 18 15H6ZM4 10.8h16v2.4H4Z" />,
+};

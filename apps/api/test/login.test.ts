@@ -121,7 +121,7 @@ describe('tenant isolation', () => {
     expect((await b.sites()).toSorted()).toEqual([own, 'show-house']);
 
     const perSite = routes.filter((r) => !NOT_PER_SITE.includes(`${r.method} ${r.url}`));
-    expect(perSite.length).toBeGreaterThanOrEqual(9);
+    expect(perSite.length).toBeGreaterThanOrEqual(10);
     for (const { method, url } of perSite) {
       const label = `${method} ${url}`;
       expect(url, `${label} is neither per site nor known`).toContain('/:site');

@@ -1,4 +1,4 @@
-import { IngestRequest, type Costs, type ForecastDay, type Newest, type SiteSummary } from '@batteryflow/contract';
+import { IngestRequest, type Costs, type ForecastDay, type Newest, type Packs, type SiteSummary } from '@batteryflow/contract';
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from 'fastify';
 import { promisify } from 'node:util';
 import { constants, gzip } from 'node:zlib';
@@ -22,7 +22,7 @@ const CostsQuery = z.object({
   from: z.string().transform((s) => s.split(',')).pipe(z.array(z.coerce.number<string>().int().positive()).min(1).max(4)),
 });
 
-// Per client and minute. An open page asks 10 times and a page load 7, and a whole office can share one address.
+// Per client and minute. An open page asks up to 16 times and a page load 7, and a whole office can share one address.
 const MAX_REQUESTS = 300;
 const MAX_LOGIN_REQUESTS = 20; // signing in takes 2
 
@@ -143,6 +143,8 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
   const ledgers = new Map(sites.map((s) => [s, new Ledger(s, store, now)]));
   const forecasts = new Map<Site, ForecastDay[]>(); // sent along with every batch, so memory is enough
 
+  const packs = new Map<Site, Packs>(); // the same: only the newest is ever shown
+
   app.get('/api/v1/ingest/newest', { onRequest: onlySites }, async (req): Promise<Newest> => {
     const site = sendingSite(req)!;
     return { ts: (await store.latest(site.tenant, site.id))?.ts ?? null };
@@ -158,6 +160,8 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     if (body.data.forecast) forecasts.set(site, body.data.forecast);
     const samples = body.data.samples.toSorted((a, b) => a.ts - b.ts);
     await store.append(site.tenant, site.id, samples);
+    const { ts } = samples.at(-1)!;
+    if (body.data.packs && ts >= (packs.get(site)?.ts ?? 0)) packs.set(site, { ts, packs: body.data.packs });
     ledgers.get(site)!.stored(samples[0]!.ts);
     return { accepted: samples.length };
   });
@@ -216,6 +220,11 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
   app.get<{ Params: { site: string } }>('/api/v1/sites/:site/forecast', async (req, reply) => {
     const site = readableSite(req);
     return site ? (forecasts.get(site) ?? []) : reply.code(404).send({ error: 'not found' });
+  });
+
+  app.get<{ Params: { site: string } }>('/api/v1/sites/:site/packs', async (req, reply): Promise<Packs> => {
+    const site = readableSite(req);
+    return site ? (packs.get(site) ?? { ts: null, packs: [] }) : reply.code(404).send({ error: 'not found' });
   });
 
   return { app, registry, routes };

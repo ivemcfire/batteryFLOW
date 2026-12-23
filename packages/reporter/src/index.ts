@@ -1,11 +1,11 @@
-import { MAX_BATCH, type ForecastDay, type Newest, type Sample } from '@batteryflow/contract';
+import { MAX_BATCH, type ForecastDay, type Newest, type PackDetails, type Sample } from '@batteryflow/contract';
 
 const MINUTE = 60_000;
 
 /** What a site needs from the platform. */
 export interface Platform {
   newest(): Promise<number | null>;
-  send(samples: Sample[], forecast?: ForecastDay[]): Promise<void>;
+  send(samples: Sample[], forecast?: ForecastDay[], packs?: PackDetails[]): Promise<void>;
 }
 
 export interface Source {
@@ -14,6 +14,8 @@ export interface Source {
   /** Recorded samples after `from` and before `to`, oldest first. */
   past(from: number, to: number): AsyncIterable<Sample[]> | Iterable<Sample[]>;
   forecast?(): ForecastDay[] | undefined;
+  /** Details of the packs, as of the last `live`. */
+  packs?(): PackDetails[] | undefined;
 }
 
 /** The stretch the platform is missing before `now`, or null when it is up to date. */
@@ -51,7 +53,7 @@ export class Reporter {
         }
       }
       const live = await this.#source.live();
-      if (live) await this.#send([live]);
+      if (live) await this.#send([live], this.#source.packs?.());
       // Nothing to send is not a gap to look for again on every round.
       else if (gap) this.#newest = gap.to;
       return filled;
@@ -61,8 +63,8 @@ export class Reporter {
     }
   }
 
-  async #send(samples: Sample[]) {
-    await this.#platform.send(samples, this.#source.forecast?.());
+  async #send(samples: Sample[], packs?: PackDetails[]) {
+    await this.#platform.send(samples, this.#source.forecast?.(), packs);
     this.#newest = samples.at(-1)!.ts;
   }
 }
@@ -80,8 +82,8 @@ export function connect(apiUrl: string, key: string): Platform {
   };
   return {
     newest: async () => ((await call('/api/v1/ingest/newest')) as Newest).ts,
-    send: async (samples, forecast) => {
-      await call('/api/v1/ingest', { method: 'POST', body: JSON.stringify({ samples, forecast }) });
+    send: async (samples, forecast, packs) => {
+      await call('/api/v1/ingest', { method: 'POST', body: JSON.stringify({ samples, forecast, packs }) });
     },
   };
 }

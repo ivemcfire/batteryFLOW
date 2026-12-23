@@ -1,4 +1,4 @@
-import { ForecastDay, Sample, type Pack } from '@batteryflow/contract';
+import { ForecastDay, PackDetails, Sample, type Pack } from '@batteryflow/contract';
 import type { Source } from '@batteryflow/reporter';
 import { entitiesOf, type Config, type Reading } from './config.ts';
 import type { Change, HomeAssistant, State } from './home-assistant.ts';
@@ -8,17 +8,19 @@ const CHUNK_MS = 6 * 3_600_000;
 
 type Lookup = (entity: string) => string | undefined;
 
+const reader = (lookup: Lookup) => ({ entity, scale }: Reading) => {
+  const state = lookup(entity);
+  // "unavailable" and "unknown" are not numbers, and an empty string would count as 0.
+  const value = state?.trim() ? Number(state) * scale : NaN;
+  return Number.isFinite(value) ? value : null;
+};
+
 /** One sample from the states at a moment, or null when a figure the page cannot do without is missing. */
 export function toSample(config: Config, ts: number, lookup: Lookup): Sample | null {
-  const read = ({ entity, scale }: Reading) => {
-    const state = lookup(entity);
-    // "unavailable" and "unknown" are not numbers, and an empty string would count as 0.
-    const value = state?.trim() ? Number(state) * scale : NaN;
-    return Number.isFinite(value) ? value : null;
-  };
+  const read = reader(lookup);
   const { soc, pvW, loadW, batteryW, gridW, evW } = config.site;
   // Without its cell voltages a pack is still worth showing. Without anything else it is left out.
-  const packs = config.packs.map(({ id, cellMinV, cellMaxV, ...fields }) => {
+  const packs = config.packs.map(({ id, cellMinV, cellMaxV, details: _details, ...fields }) => {
     const cells = Object.entries({ cellMinV, cellMaxV }).flatMap(([k, r]) => {
       const value = r ? read(r) : null;
       return value === null ? [] : [[k, value]];
@@ -40,6 +42,36 @@ export function toSample(config: Config, ts: number, lookup: Lookup): Sample | n
     packs: packs.filter((p) => Object.values(p).every((v) => v !== null)),
   });
   return sample.success ? sample.data : null;
+}
+
+/** On or off in the words entities use for it. Undefined for anything else, such as "unavailable". */
+function isOn(state: string | undefined) {
+  if (/^(on|(charge |discharge )?balancing)$/i.test(state ?? '')) return true;
+  return /^(off|idle|disabled)$/i.test(state ?? '') ? false : undefined;
+}
+
+/** The details of every pack that has any. What cannot be read is left out, and a cell keeps its place as null. */
+export function toDetails(config: Config, lookup: Lookup): PackDetails[] {
+  const read = reader(lookup);
+  const maybe = (r: Reading | undefined) => (r && read(r)) ?? undefined;
+  return config.packs.flatMap(({ id, details: d }) => {
+    if (!d) return [];
+    const on = d.balancing === undefined ? undefined : isOn(lookup(d.balancing));
+    const cells = d.cells.map(read);
+    const details = PackDetails.safeParse({
+      id,
+      temps: d.temps.flatMap(({ name, reading }) => {
+        const c = read(reading);
+        return c === null ? [] : [{ name, c }];
+      }),
+      cells: cells.some((v) => v !== null) ? cells : [],
+      remainingAh: maybe(d.remainingAh),
+      cycles: maybe(d.cycles),
+      balancing: on === undefined ? undefined : { on, currentA: maybe(d.balancingA), percent: maybe(d.balancingPercent) },
+      heating: d.heating === undefined ? undefined : isOn(lookup(d.heating)),
+    });
+    return details.success ? [details.data] : []; // one odd figure must not hold up the sample
+  });
 }
 
 /** Samples every minute between two moments, each with the last state recorded before it. */
@@ -88,6 +120,7 @@ export class Site implements Source {
   #config: Config;
   #ha: Pick<HomeAssistant, 'states' | 'history'>;
   #forecast: ForecastDay[] | undefined;
+  #packs: PackDetails[] | undefined;
   #now: () => number;
 
   constructor(config: Config, ha: Pick<HomeAssistant, 'states' | 'history'>, now: () => number) {
@@ -100,7 +133,9 @@ export class Site implements Source {
     const states = await this.#ha.states();
     const { forecast } = this.#config;
     if (forecast) this.#forecast = toForecast(states.get(forecast));
-    return toSample(this.#config, this.#now(), (entity) => states.get(entity)?.state);
+    const lookup = (entity: string) => states.get(entity)?.state;
+    this.#packs = toDetails(this.#config, lookup);
+    return toSample(this.#config, this.#now(), lookup);
   }
 
   async *past(from: number, to: number) {
@@ -116,5 +151,9 @@ export class Site implements Source {
 
   forecast() {
     return this.#forecast;
+  }
+
+  packs() {
+    return this.#packs;
   }
 }

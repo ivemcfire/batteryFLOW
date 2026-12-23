@@ -1,7 +1,8 @@
 import type { Pack } from '@batteryflow/contract';
 import { cellDelta, packName, percent } from './format.ts';
+import { packAnchor } from './Packs.tsx';
 
-/** Every pack with its charge and the gap between its cells, as many as the site has. */
+/** Every pack as a link to its details, with its charge and the gap between its cells, as many as the site has. */
 export function PackLine({ packs }: { packs: Pack[] }) {
   if (packs.length === 0) return null;
   return (
@@ -12,9 +13,11 @@ export function PackLine({ packs }: { packs: Pack[] }) {
           const delta = cellDelta(p);
           return (
             <li key={p.id}>
-              <span title={packName(p.id)}>{packName(p.id)}</span>
-              <b>{percent(p.soc)}</b>
-              <span>{delta === null ? '–' : `${delta} mV`}</span>
+              <a href={`#${packAnchor(p.id)}`}>
+                <span title={packName(p.id)}>{packName(p.id)}</span>
+                <b>{percent(p.soc)}</b>
+                <span>{delta === null ? '–' : `${delta} mV`}</span>
+              </a>
             </li>
           );
         })}

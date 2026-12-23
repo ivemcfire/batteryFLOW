@@ -1,5 +1,5 @@
 import type { Sample } from '@batteryflow/contract';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { hashKey, parseSites, type Site } from '../src/sites.ts';
 import { MemoryStore } from '../src/store.ts';
@@ -10,18 +10,20 @@ const site = (tenant: string, id: string, key: string): Site => ({ tenant, id, n
 const sample = (ts: number, soc = 50): Sample => ({ ts, soc, pvW: 1000, loadW: 400, batteryW: 600, gridW: 0, packs: [] });
 
 function setup(publicTenants = ['demo']) {
+  const store = new MemoryStore(48 * 60 * MIN);
   const { app, registry } = buildApp({
     sites: [site('demo', 'house', 'demo-key'), site('acme', 'factory', 'acme-key')],
-    store: new MemoryStore(48 * 60 * MIN),
+    store,
     publicTenants,
     now: () => NOW,
   });
-  const send = (key: string, samples: unknown[], forecast?: unknown[]) =>
-    app.inject({ method: 'POST', url: '/api/v1/ingest', headers: { authorization: `Bearer ${key}` }, payload: { samples, forecast } });
+  const sendAll = (key: string, payload: object) =>
+    app.inject({ method: 'POST', url: '/api/v1/ingest', headers: { authorization: `Bearer ${key}` }, payload });
+  const send = (key: string, samples: unknown[], forecast?: unknown[]) => sendAll(key, { samples, forecast });
   const newest = (key: string) =>
     app.inject({ method: 'GET', url: '/api/v1/ingest/newest', headers: { authorization: `Bearer ${key}` } });
   const get = (url: string) => app.inject({ method: 'GET', url });
-  return { registry, send, newest, get };
+  return { registry, store, sendAll, send, newest, get };
 }
 
 describe('ingest', () => {
@@ -84,6 +86,28 @@ describe('forecast', () => {
     const { send } = setup();
     expect((await send('demo-key', [sample(NOW)], [{ ...day, condition: 'frogs' }])).statusCode).toBe(400);
     expect((await send('demo-key', [sample(NOW)], [{ ...day, date: 'Friday' }])).statusCode).toBe(400);
+  });
+});
+
+describe('pack details', () => {
+  const packs = [{ id: 'pack-1', temps: [{ c: 14 }], cells: [3.301, null], cycles: 12 }];
+
+  it('are the newest a site sent, for those who may read it, and never stored', async () => {
+    const { store, sendAll, get } = setup();
+    const append = vi.spyOn(store, 'append');
+    expect((await get('/api/v1/sites/house/packs')).json()).toEqual({ ts: null, packs: [] });
+    await sendAll('demo-key', { samples: [sample(NOW)], packs });
+    await sendAll('demo-key', { samples: [sample(NOW - MIN)], packs: [] }); // older
+    await sendAll('demo-key', { samples: [sample(NOW)] });
+    expect((await get('/api/v1/sites/house/packs')).json()).toEqual({ ts: NOW, packs });
+    expect(JSON.stringify(append.mock.calls)).not.toContain('3.301');
+    await sendAll('acme-key', { samples: [sample(NOW)], packs });
+    expect((await get('/api/v1/sites/factory/packs')).statusCode).toBe(404);
+  });
+
+  it('are refused out of range', async () => {
+    const { sendAll } = setup();
+    expect((await sendAll('demo-key', { samples: [sample(NOW)], packs: [{ ...packs[0], cells: [3301] }] })).statusCode).toBe(400);
   });
 });
 

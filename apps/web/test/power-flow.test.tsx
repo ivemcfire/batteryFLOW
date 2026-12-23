@@ -32,6 +32,11 @@ describe('car charger', () => {
   });
 });
 
+it('has one link, from the battery to its details', () => {
+  const { html } = draw(sample);
+  expect([...html.matchAll(/<a [^>]*href="([^"]*)"[^>]*aria-label="([^"]*)"/g)].map((m) => [m[1], m[2]])).toEqual([['#battery', 'Battery details']]);
+});
+
 describe('totals', () => {
   it('are drawn as figures with a unit, and read out in full words', () => {
     const { label, texts } = draw(sample);

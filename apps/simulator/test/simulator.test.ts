@@ -1,6 +1,6 @@
-import { ForecastDay, Sample } from '@batteryflow/contract';
+import { ForecastDay, PackDetails, Sample } from '@batteryflow/contract';
 import { describe, expect, it } from 'vitest';
-import { dayOf, House } from '../src/house.ts';
+import { dayOf, details, House } from '../src/house.ts';
 import { past } from '../src/past.ts';
 import { forecast } from '../src/weather.ts';
 
@@ -12,6 +12,14 @@ describe('house', () => {
 
   it('always produces samples the contract accepts', () => {
     for (const s of day) expect(Sample.safeParse(s).success).toBe(true);
+  });
+
+  it('tells details that fit the sample', () => {
+    const { packs } = day[720]!;
+    for (const [i, d] of details(day[720]!).entries()) {
+      expect(PackDetails.safeParse(d).success).toBe(true);
+      expect([d.id, Math.min(...d.cells as number[]), Math.max(...d.cells as number[])]).toEqual([packs[i]!.id, packs[i]!.cellMinV, packs[i]!.cellMaxV]);
+    }
   });
 
   it('balances power: solar + grid = house + battery', () => {
