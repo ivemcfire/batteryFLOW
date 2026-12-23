@@ -1,4 +1,4 @@
-import type { Pack, Sample } from '@batteryflow/contract';
+import type { Pack, PackDetails, Sample } from '@batteryflow/contract';
 import { noise } from './noise.ts';
 import { daylight } from './weather.ts';
 
@@ -101,6 +101,28 @@ function packs(ts: number, soc: number, batteryW: number): Pack[] {
       tempC: round(19 + i * 0.8 + (Math.abs(batteryW) / MAX_BATTERY_W) * 5 + smooth(ts, 3_600_000, i), 1),
       cellMinV: round(cell - spread / 2, 3),
       cellMaxV: round(cell + spread / 2, 3),
+    };
+  });
+}
+
+const CELLS = 16;
+const FIRST_DAY = 20_000; // when the invented packs were installed
+
+/** What the packs of a sample would tell about themselves: the cells lie between its lowest and highest. */
+export function details(sample: Sample): PackDetails[] {
+  return sample.packs.map((p, i) => {
+    const [min, max] = [p.cellMinV!, p.cellMaxV!];
+    const [lowest, highest] = [(3 + i * 5) % CELLS, (10 + i * 3) % CELLS];
+    const cells = Array.from({ length: CELLS }, (_, c) =>
+      c === lowest ? min : c === highest ? max : round(min + (max - min) * (0.25 + 0.5 * noise(c + i * CELLS)), 3));
+    const on = p.soc > 90;
+    return {
+      id: p.id,
+      temps: [{ c: p.tempC }, { c: round(p.tempC + 0.6, 1) }, { name: 'MOS', c: round(p.tempC + 3 + Math.abs(p.current) / 20, 1) }],
+      cells,
+      remainingAh: round((p.soc / 100) * p.capacityAh, 1),
+      cycles: Math.max(0, Math.floor((dayOf(sample.ts) - FIRST_DAY) * 0.6)),
+      balancing: on ? { on, currentA: 0.8 } : { on },
     };
   });
 }

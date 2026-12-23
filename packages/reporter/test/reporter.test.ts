@@ -10,15 +10,18 @@ const sample = (ts: number): Sample => ({ ts, soc: 50, pvW: 0, loadW: 0, battery
 function setup({ held = [] as number[], failOn = 0, live = true } = {}) {
   let sends = 0;
   let now = NOW;
+  const withPacks: boolean[] = [];
   const platform = {
     newest: async () => held.at(-1) ?? null,
-    send: async (samples: Sample[]) => {
+    send: async (samples: Sample[], _forecast?: unknown, packs?: unknown) => {
+      withPacks.push(packs !== undefined);
       if (++sends === failOn) throw new Error('down');
       held.push(...samples.map((s) => s.ts));
     },
   };
   const source = {
     live: async () => (live ? sample(now) : null),
+    packs: () => [],
     *past(from: number, to: number) {
       const all: Sample[] = [];
       for (let ts = from + MIN; ts < to; ts += MIN) all.push(sample(ts));
@@ -26,7 +29,7 @@ function setup({ held = [] as number[], failOn = 0, live = true } = {}) {
     },
   };
   const reporter = new Reporter(platform, source, 24 * 60 * MIN);
-  return { held, sends: () => sends, report: (at = NOW) => { now = at; return reporter.report(at); } };
+  return { withPacks, held, sends: () => sends, report: (at = NOW) => { now = at; return reporter.report(at); } };
 }
 
 describe('gap', () => {
@@ -39,9 +42,10 @@ describe('gap', () => {
 
 describe('reporter', () => {
   it('fills an empty platform oldest first, in batches, and then sends the live sample', async () => {
-    const { held, report, sends } = setup();
+    const { held, report, sends, withPacks } = setup();
     expect(await report()).toBe(1439);
     expect(sends()).toBe(4); // 500 + 500 + 439 + live
+    expect(withPacks).toEqual([false, false, false, true]); // details are never of the past
     expect(held).toEqual(held.toSorted((a, b) => a - b));
     expect(held.at(-1)).toBe(NOW);
   });

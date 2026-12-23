@@ -111,15 +111,17 @@ export function PowerFlow({ sample: s, energy: e }: Props) {
   const summary = nodes.map(({ words: [name, ...rest] }) => `${name}: ${rest.filter(Boolean).join(', ')}.`).join(' ');
 
   return (
-    <svg className="scene" viewBox={`0 4 ${WIDTH} 634`} role="img" aria-label={summary}>
+    <svg className="scene" viewBox={`0 4 ${WIDTH} 634`} role="group" aria-label={summary}>
       {running.map((wire) => <Flow key={`${wire.d}${wire.reverse}`} {...wire} />)}
       {hasCar && <Flow {...carWire} slot="ev" w={carW} reverse={false} />}
       {e && wires.map(({ ends: [a, b], label }) => {
         // Grid and battery feed each other over one wire, so both directions count.
         const total = e[`${a}-${b}` as FlowName] + (e[`${b}-${a}` as FlowName] ?? 0);
-        return total >= 0.05 && <text key={`${a}-${b}`} className={a === 'solar' && b === 'battery' ? 'along over' : 'along'} {...label}>{figure(total)}</text>;
+        return total >= 0.05 && <text key={`${a}-${b}`} aria-hidden="true" className={a === 'solar' && b === 'battery' ? 'along over' : 'along'} {...label}>{figure(total)}</text>;
       })}
-      {nodes.map((n) => <Node key={n.slot} {...n} />)}
+      {nodes.map((n) => (n.slot === 'battery'
+        ? <a key={n.slot} href="#battery" aria-label="Battery details"><Node {...n} /></a>
+        : <Node key={n.slot} {...n} />))}
     </svg>
   );
 }
@@ -174,7 +176,7 @@ function Node({ slot, x, y, above, below, under, shares }: NodeProps) {
   const two = slot === 'grid' || slot === 'battery';
   const icon = two ? 28 : 42;
   return (
-    <g className={`node c-${slot}`}>
+    <g className={`node c-${slot}`} aria-hidden="true">
       <circle className="edge" cx={x} cy={y} r={RADIUS} />
       {shares && <Ring x={x} y={y} shares={shares} />}
       {above && <text x={x} y={y - (two ? 42 : 32)}>{above}</text>}

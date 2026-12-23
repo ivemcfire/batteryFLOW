@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Config, entitiesOf } from '../src/config.ts';
 import { HomeAssistant } from '../src/home-assistant.ts';
-import { replay, Site, toForecast, toSample } from '../src/site.ts';
+import { replay, Site, toDetails, toForecast, toSample } from '../src/site.ts';
 
 const T = 1_800_000_000_000;
 const MIN = 60_000;
@@ -51,6 +51,46 @@ describe('sample', () => {
   });
 
   it('takes a few watts below zero as zero', () => expect(sampleOf({ ...states, 's.pv': '-4' })?.pvW).toBe(0));
+});
+
+describe('pack details', () => {
+  const detailed = Config.parse({
+    homeAssistantUrl: 'http://ha.test',
+    site: { soc: 's.soc', pvW: 's.pv', loadW: 's.load', batteryW: 's.battery', gridW: 's.grid' },
+    packs: [{
+      ...pack(1),
+      details: {
+        temps: [{ reading: 's.t1' }, { name: 'MOS', reading: 's.mos' }], cells: ['s.c1', 's.c2', 's.c3'], remainingAh: 's.left',
+        cycles: 's.cycles', balancing: 's.balancer', balancingA: 's.balance_a', heating: 's.heating',
+      },
+    }, pack(2)],
+  });
+  const full: Record<string, string> = {
+    's.t1': '14.5', 's.mos': '18', 's.c1': '3.301', 's.c2': '3.302', 's.c3': '3.303', 's.left': '170.5', 's.cycles': '12',
+    's.balancer': 'Discharge balancing', 's.balance_a': '-1.28', 's.heating': 'off',
+  };
+  const read = (more: Record<string, string> = {}) => toDetails(detailed, (e) => ({ ...full, ...more })[e]);
+
+  it('are read for the packs that have any', () => {
+    expect(read()).toEqual([{
+      id: 'pack-1', temps: [{ c: 14.5 }, { name: 'MOS', c: 18 }], cells: [3.301, 3.302, 3.303], remainingAh: 170.5, cycles: 12,
+      balancing: { on: true, currentA: -1.28 }, heating: false,
+    }]);
+    expect(read({ 's.balancer': 'Idle' })[0]!.balancing!.on).toBe(false);
+  });
+
+  it('leave out what cannot be read, and keep the place of a cell', () => {
+    const gone = 'unavailable';
+    expect(read({ 's.t1': gone, 's.c2': gone, 's.left': gone, 's.cycles': gone, 's.balancer': gone, 's.heating': gone }))
+      .toEqual([{ id: 'pack-1', temps: [{ name: 'MOS', c: 18 }], cells: [3.301, null, 3.303] }]);
+    expect(read({ 's.c1': gone, 's.c2': gone, 's.c3': gone })[0]!.cells).toEqual([]);
+  });
+
+  it('never hold up the sample, and are never looked up in the past', () => {
+    expect(read({ 's.c1': '3301' })).toEqual([]);
+    expect(entitiesOf(detailed)).not.toContain('s.c1');
+    expect(toSample(detailed, T, (e) => states[e])!.packs[0]).not.toHaveProperty('details');
+  });
 });
 
 describe('car charger', () => {
