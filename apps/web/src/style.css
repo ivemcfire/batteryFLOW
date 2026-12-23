@@ -72,6 +72,7 @@ summary { cursor: pointer; }
 .panel, .weather { padding: 20px; }
 @media (prefers-color-scheme: dark) {
   .panel, .weather { --surface: #222327; --rule: #393a40; }
+  .panel { --surface: #30333c; --rule: #484c57; --text-2: #b4b7bf; --ev: #c063c8; }
 }
 .head { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: 16px; }
 .eyebrow { color: var(--text-2); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
@@ -89,18 +90,22 @@ summary { cursor: pointer; }
 .periods input:checked + span { background: var(--rule); color: var(--text); }
 .periods input:focus-visible + span { outline: 2px solid var(--house); }
 .scene { display: block; width: 100%; max-width: 540px; margin: 16px auto 12px; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.wire { stroke: var(--rule); stroke-width: 2; }
-.wire.active { stroke: var(--c); stroke-opacity: 0.55; }
+.scene.compact { max-width: 440px; }
+.wire { stroke: var(--c); stroke-width: 3; stroke-opacity: 0.4; }
+.wire.active { stroke-opacity: 1; }
 .mover { fill: var(--c); }
-.arrow { stroke: var(--c); stroke-width: 3; display: none; }
-.node circle { fill: var(--surface); stroke: var(--c); stroke-width: 3; }
-.node .icon { stroke: var(--c); stroke-width: 2; }
-.node .ring { fill: none; stroke: var(--rule); }
-.node .share { fill: none; stroke: var(--c); stroke-width: 5; stroke-linecap: butt; }
-.scene text { fill: var(--text-2); font-size: 14px; text-anchor: middle; font-variant-numeric: tabular-nums; }
-.scene .live { fill: var(--text); font-size: 17px; font-weight: 700; }
-.scene .total { fill: var(--text); }
-.scene .along { fill: var(--text); font-weight: 600; stroke: var(--surface); stroke-width: 5; paint-order: stroke; }
+.arrow { stroke: var(--c); stroke-width: 5; display: none; }
+.node .edge { fill: var(--surface); stroke: var(--c); stroke-width: 4; }
+.node.c-house .edge { stroke-width: 8; }
+.node .icon { fill: var(--c); fill-rule: evenodd; }
+.node .ring { stroke: var(--rule); stroke-width: 8; }
+.node .share { stroke: var(--c); stroke-width: 8; stroke-linecap: butt; }
+.move { stroke: var(--c); stroke-width: 2.4; }
+.scene text { fill: var(--text); font: 22px Roboto, system-ui, sans-serif; text-anchor: middle; font-variant-numeric: tabular-nums; }
+.scene .moved { text-anchor: start; }
+.scene .under { fill: var(--text-2); }
+.scene .along { fill: var(--text-2); stroke: var(--surface); stroke-width: 4; paint-order: stroke; }
+.scene .over { stroke-width: 16; }
 /* Without motion, a still arrow shows the direction instead of the moving dot. */
 @media (prefers-reduced-motion: reduce) {
   .mover { display: none; }
