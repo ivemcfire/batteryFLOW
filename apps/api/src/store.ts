@@ -9,6 +9,8 @@ export interface Store {
   /** Samples arrive oldest first. Storing one twice changes nothing. */
   append(tenant: string, site: string, samples: Sample[]): Promise<void>;
   latest(tenant: string, site: string): Promise<Sample | null>;
+  /** The latest sample, if that takes no query. */
+  known(tenant: string, site: string): Sample | undefined;
   /** Averages over `stepMs`, each stamped with the end of its stretch. */
   history(tenant: string, site: string, from: number, to: number, stepMs: number): Promise<Point[]>;
   energy(tenant: string, site: string, from: number, to: number): Promise<Energy>;
@@ -37,7 +39,11 @@ export class MemoryStore implements Store {
   }
 
   async latest(tenant: string, site: string) {
-    return this.#samples(tenant, site).at(-1) ?? null;
+    return this.known(tenant, site) ?? null;
+  }
+
+  known(tenant: string, site: string) {
+    return this.#samples(tenant, site).at(-1);
   }
 
   async history(tenant: string, site: string, from: number, to: number, stepMs: number) {

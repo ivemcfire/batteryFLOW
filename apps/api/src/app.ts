@@ -1,16 +1,34 @@
-import { IngestRequest, type Energy, type ForecastDay, type Newest, type SiteSummary } from '@batteryflow/contract';
-import Fastify, { type FastifyRequest } from 'fastify';
+import { IngestRequest, type ForecastDay, type Newest, type SiteSummary } from '@batteryflow/contract';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { promisify } from 'node:util';
+import { constants, gzip } from 'node:zlib';
 import { Gauge, Histogram, Registry, collectDefaultMetrics } from '@prometheus-io/client';
 import { z } from 'zod';
 import { addLogin } from './login.ts';
 import type { LoginConfig } from './login-config.ts';
+import { clientOf, rateLimit } from './rate-limit.ts';
+import { Busy, sharedReads } from './reads.ts';
 import { hashKey, type Site } from './sites.ts';
 import { ENERGY_STEP_MS, type Store } from './store.ts';
 
 const MAX_CLOCK_SKEW_MS = 5 * 60_000;
-const HistoryQuery = z.object({ hours: z.coerce.number().min(1).max(48).default(24) });
+const HistoryQuery = z.object({ hours: z.coerce.number().int().min(1).max(48).default(24) });
 const MAX_ENERGY_MS = 367 * 86_400_000;
+// Every time zone is a multiple of this away from UTC, so the start of a day is never moved.
+const ENERGY_FROM_MS = 15 * 60_000;
 const EnergyQuery = z.object({ from: z.coerce.number().int().positive() });
+
+// Per client and minute. An open page asks 9 times and a page load 6, and a whole office can share one address.
+const MAX_REQUESTS = 300;
+const MAX_LOGIN_REQUESTS = 20; // signing in takes 2
+
+const HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; frame-ancestors 'none'",
+  'strict-transport-security': 'max-age=31536000',
+};
+const compress = promisify(gzip);
 
 export interface AppOptions {
   sites: Site[];
@@ -27,12 +45,43 @@ export interface AppOptions {
 }
 
 export function buildApp({ sites, store, publicTenants, login, now = Date.now, logger = false }: AppOptions) {
-  const app = Fastify({ logger, bodyLimit: 2 * 1024 * 1024 });
+  const app = Fastify({
+    logger,
+    bodyLimit: 1024, // only ingest takes more
+    // Time to send a request, against clients that trickle one in. Not a limit on the answer: adding up a year
+    // is several queries of up to 35 s each, which is also why there is no connectionTimeout.
+    requestTimeout: 30_000,
+    http: { headersTimeout: 10_000 },
+    keepAliveTimeout: 95_000, // longer than Traefik's 90 s, so it never reuses a connection just closed here
+  });
   // Kept so that a test can walk every route there is, also ones added later.
   const routes: { method: string; url: string }[] = [];
   app.addHook('onRoute', ({ method, url }) => {
     for (const m of [method].flat()) routes.push({ method: m, url });
   });
+
+  const limited = rateLimit(MAX_REQUESTS, now);
+  const loginLimited = rateLimit(MAX_LOGIN_REQUESTS, now);
+  app.addHook('onRequest', async (req, reply) => {
+    reply.headers(HEADERS);
+    const route = req.routeOptions.url;
+    if (route === '/healthz' || route?.startsWith('/api/v1/ingest')) return;
+    const login = route === '/api/v1/auth/login' || route === '/api/v1/auth/callback';
+    const wait = (login ? loginLimited : limited)(clientOf(req));
+    if (wait > 0) return reply.code(429).header('retry-after', wait).send({ error: 'too many requests' });
+  });
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (typeof payload !== 'string' || payload.length < 1024) return payload;
+    reply.header('vary', 'accept-encoding');
+    if (!/\bgzip\b/.test(String(req.headers['accept-encoding']))) return payload;
+    reply.header('content-encoding', 'gzip').removeHeader('content-length');
+    return compress(payload, { level: constants.Z_BEST_SPEED });
+  });
+  app.setErrorHandler((err, _req, reply) => {
+    if (!(err instanceof Busy)) throw err;
+    return reply.code(503).header('retry-after', 10).send({ error: 'busy, please try again shortly' });
+  });
+
   const siteByKey = new Map(sites.map((s) => [s.keySha256, s]));
 
   const registry = new Registry();
@@ -78,18 +127,19 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     const key = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     return key ? siteByKey.get(hashKey(key)) : undefined;
   };
+  // Before the body is read. The connection is closed, or the rest of the body would still be taken in.
+  const onlySites = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!sendingSite(req)) return reply.code(401).header('connection', 'close').send({ error: 'unknown site key' });
+  };
   const forecasts = new Map<Site, ForecastDay[]>(); // sent along with every batch, so memory is enough
 
-  app.get('/api/v1/ingest/newest', async (req, reply): Promise<Newest | { error: string }> => {
-    const site = sendingSite(req);
-    if (!site) return reply.code(401).send({ error: 'unknown site key' });
+  app.get('/api/v1/ingest/newest', { onRequest: onlySites }, async (req): Promise<Newest> => {
+    const site = sendingSite(req)!;
     return { ts: (await store.latest(site.tenant, site.id))?.ts ?? null };
   });
 
-  app.post('/api/v1/ingest', async (req, reply) => {
-    const site = sendingSite(req);
-    if (!site) return reply.code(401).send({ error: 'unknown site key' });
-
+  app.post('/api/v1/ingest', { onRequest: onlySites, bodyLimit: 2 * 1024 * 1024 }, async (req, reply) => {
+    const site = sendingSite(req)!;
     const body = IngestRequest.safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: z.prettifyError(body.error) });
     if (body.data.samples.some((s) => s.ts > now() + MAX_CLOCK_SKEW_MS)) {
@@ -105,10 +155,16 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     return sites.filter((s) => mayRead(req, s)).map(({ id, name, simulated }) => ({ id, name, simulated }));
   });
 
+  const read = sharedReads(now);
+  const anonymous = (req: FastifyRequest) => userOf(req) === null;
+  // Totals only change when a step completes, and the points of a day are as far apart.
+  const stepEnds = () => (Math.floor(now() / ENERGY_STEP_MS) + 1) * ENERGY_STEP_MS;
+
   // Unknown and not-yours look the same, so ids cannot be probed.
   app.get<{ Params: { site: string } }>('/api/v1/sites/:site/latest', async (req, reply) => {
     const site = readableSite(req);
-    const latest = site && (await store.latest(site.tenant, site.id));
+    const latest = site && (store.known(site.tenant, site.id)
+      ?? (await read(site, 'latest', now() + 10_000, anonymous(req), () => store.latest(site.tenant, site.id))));
     return latest ?? reply.code(404).send({ error: 'not found' });
   });
 
@@ -116,25 +172,11 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     const site = readableSite(req);
     if (!site) return reply.code(404).send({ error: 'not found' });
     const query = HistoryQuery.safeParse(req.query);
-    if (!query.success) return reply.code(400).send({ error: 'hours must be between 1 and 48' });
+    if (!query.success) return reply.code(400).send({ error: 'hours must be a whole number between 1 and 48' });
     const span = query.data.hours * 3_600_000;
-    return store.history(site.tenant, site.id, now() - span, now(), span / 288);
+    return read(site, `history/${span}`, stepEnds(), anonymous(req), () =>
+      store.history(site.tenant, site.id, now() - span, now(), span / 288));
   });
-
-  // Totals only change when a step completes, and a year takes the database a while to add up.
-  const energies = new Map<string, { step: number; energy: Promise<Energy> }>();
-  const energySince = (site: Site, from: number) => {
-    const key = `${site.tenant}/${site.id}/${from}`;
-    const step = Math.floor(now() / ENERGY_STEP_MS);
-    const known = energies.get(key);
-    if (known?.step === step) return known.energy;
-    for (const [k, e] of energies) if (e.step !== step) energies.delete(k);
-    if (energies.size > 1000) energies.clear();
-    const energy = store.energy(site.tenant, site.id, from, now());
-    energies.set(key, { step, energy });
-    energy.catch(() => energies.delete(key));
-    return energy;
-  };
 
   app.get<{ Params: { site: string } }>('/api/v1/sites/:site/energy', async (req, reply) => {
     const site = readableSite(req);
@@ -143,7 +185,8 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     if (!query.success || query.data.from > now() || query.data.from < now() - MAX_ENERGY_MS) {
       return reply.code(400).send({ error: 'from must be a time in the last year' });
     }
-    return energySince(site, query.data.from);
+    const from = Math.floor(query.data.from / ENERGY_FROM_MS) * ENERGY_FROM_MS;
+    return read(site, `energy/${from}`, stepEnds(), anonymous(req), () => store.energy(site.tenant, site.id, from, now()));
   });
 
   app.get<{ Params: { site: string } }>('/api/v1/sites/:site/forecast', async (req, reply) => {

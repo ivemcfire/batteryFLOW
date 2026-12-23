@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InjectOptions } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { loginConfig, type LoginConfig } from '../src/login-config.ts';
 import { hashKey, type Site } from '../src/sites.ts';
@@ -37,7 +37,8 @@ afterAll(async () => {
 async function setup(login: LoginConfig | 'off' = loginConfig(env())!) {
   let ahead = 0;
   const now = () => Date.now() + ahead;
-  const { app, routes } = buildApp({ sites: SITES, store: new MemoryStore(48 * HOUR), publicTenants: ['demo'], now, ...(login !== 'off' && { login }) });
+  const store = new MemoryStore(48 * HOUR);
+  const { app, routes } = buildApp({ sites: SITES, store, publicTenants: ['demo'], now, ...(login !== 'off' && { login }) });
   await app.ready();
   for (const s of SITES) {
     const samples: Sample[] = [{ ts: now() - 1000, soc: 50, pvW: 0, loadW: 0, batteryW: 0, gridW: 0, packs: [] }];
@@ -69,7 +70,7 @@ async function setup(login: LoginConfig | 'off' = loginConfig(env())!) {
     const me = async () => (await get('/api/v1/me')).json().user;
     return { cookies, send, get, authorize, open, signIn, sites, me };
   };
-  return { app, routes, browser, later: (ms: number) => { ahead += ms; } };
+  return { app, store, routes, browser, later: (ms: number) => { ahead += ms; } };
 }
 
 type Browser = ReturnType<Awaited<ReturnType<typeof setup>>['browser']>;
@@ -165,6 +166,34 @@ describe('tenant isolation', () => {
     back.searchParams.set('tenant', 'b');
     await b.open(back);
     expect(await b.sites()).toEqual(['show-house', 'house-a']);
+  });
+});
+
+describe('strangers', () => {
+  it('cannot keep a signed-in reader from their house', async () => {
+    const { app, store, browser } = await setup();
+    const owner = browser();
+    await owner.signIn();
+    const energy = vi.spyOn(store, 'energy');
+    energy.mockImplementation(() => new Promise(() => {}));
+    const ask = (i: number) => `/api/v1/sites/show-house/energy?from=${Date.now() - i * 24 * HOUR}`;
+    const flood = Array.from({ length: 30 }, (_, i) => app.inject({ method: 'GET', url: ask(i + 1) }).then((r) => r)); // `then` sends it
+    expect((await flood.at(-1)!).statusCode).toBe(503);
+    expect(energy).toHaveBeenCalledTimes(1);
+    energy.mockRestore();
+    for (const url of ['energy?from=' + (Date.now() - HOUR), 'history', 'latest']) {
+      expect((await owner.get(`/api/v1/sites/house-a/${url}`)).statusCode, url).toBe(200);
+    }
+    expect((await owner.get(ask(1))).statusCode).toBe(200);
+  });
+
+  it('get fewer tries at signing in than at reading', async () => {
+    const { browser } = await setup();
+    const b = browser();
+    const codes = [];
+    for (let i = 0; i < 21; i++) codes.push((await b.get(i % 2 ? '/api/v1/auth/callback' : '/api/v1/auth/login')).statusCode);
+    expect(codes.indexOf(429)).toBe(20);
+    expect((await b.get('/api/v1/sites')).statusCode).toBe(200);
   });
 });
 

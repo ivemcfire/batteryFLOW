@@ -72,6 +72,10 @@ export class VictoriaStore implements Store {
     if (last.ts >= (this.#latest.get(key)?.ts ?? 0)) this.#latest.set(key, last);
   }
 
+  known(tenant: string, site: string) {
+    return this.#latest.get(`${tenant}/${site}`);
+  }
+
   /** From memory, or put together from the database after a restart. */
   async latest(tenant: string, site: string) {
     const key = `${tenant}/${site}`;

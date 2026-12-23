@@ -27,7 +27,7 @@ export function App() {
   ) : (site?.name ?? 'Your system');
   const base = site ? `/api/v1/sites/${site.id}` : null;
   const latest = usePoll<Sample>(base && `${base}/latest`, 10_000);
-  const history = usePoll<Point[]>(base && `${base}/history?hours=24`, 60_000);
+  const history = usePoll<Point[]>(base && `${base}/history?hours=24`, 5 * 60_000); // its points are as far apart
   const forecast = usePoll<ForecastDay[]>(base && `${base}/forecast`, 10 * 60_000);
 
   // Re-render on a clock too, so data turns stale even when every request fails.
