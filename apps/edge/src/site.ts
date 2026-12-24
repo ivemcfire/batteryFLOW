@@ -1,6 +1,7 @@
-import { ForecastDay, PackDetails, Sample, type Pack } from '@batteryflow/contract';
+import { ForecastDay, PackDetails, Sample, type ControlState, type Pack } from '@batteryflow/contract';
 import type { Source } from '@batteryflow/reporter';
 import { entitiesOf, type Config, type Reading } from './config.ts';
+import { toControls } from './control-state.ts';
 import type { Change, HomeAssistant, State } from './home-assistant.ts';
 
 const STEP_MS = 60_000;
@@ -121,6 +122,7 @@ export class Site implements Source {
   #ha: Pick<HomeAssistant, 'states' | 'history'>;
   #forecast: ForecastDay[] | undefined;
   #packs: PackDetails[] | undefined;
+  #controls: ControlState | undefined;
   #now: () => number;
 
   constructor(config: Config, ha: Pick<HomeAssistant, 'states' | 'history'>, now: () => number) {
@@ -135,7 +137,10 @@ export class Site implements Source {
     if (forecast) this.#forecast = toForecast(states.get(forecast));
     const lookup = (entity: string) => states.get(entity)?.state;
     this.#packs = toDetails(this.#config, lookup);
-    return toSample(this.#config, this.#now(), lookup);
+    const now = this.#now();
+    const { controls } = this.#config;
+    this.#controls = controls && toControls(controls, states, now);
+    return toSample(this.#config, now, lookup);
   }
 
   async *past(from: number, to: number) {
@@ -155,5 +160,9 @@ export class Site implements Source {
 
   packs() {
     return this.#packs;
+  }
+
+  controls() {
+    return this.#controls;
   }
 }
