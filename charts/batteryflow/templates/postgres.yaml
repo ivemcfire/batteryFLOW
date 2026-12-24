@@ -1,0 +1,80 @@
+{{- if .Values.postgres.enabled }}
+{{- $ctx := dict "root" . "app" "postgres" "uid" 70 }}
+{{- $node := .Values.postgres.nodeSelector | default .Values.nodeSelector }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels: {{- include "bf.labels" $ctx | nindent 4 }}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {{- include "bf.labels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "bf.labels" $ctx | nindent 8 }}
+    spec:
+      {{- include "bf.podSpec" (dict "root" (dict "Values" (dict "nodeSelector" $node)) "uid" 70) | nindent 6 }}
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          # Room for the few connections of one API.
+          args: [-c, shared_buffers=32MB, -c, max_connections=20]
+          env:
+            - {name: POSTGRES_DB, value: batteryflow}
+            - {name: POSTGRES_USER, value: batteryflow}
+            - {name: POSTGRES_PASSWORD_FILE, value: /etc/batteryflow-database/password}
+            # A directory below the volume's root, which may not be empty.
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          ports:
+            - {name: postgres, containerPort: 5432}
+          # Over TCP: the server that sets up a new database listens on a socket only.
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, batteryflow]}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, batteryflow]}
+            initialDelaySeconds: 30
+            failureThreshold: 6
+          resources: {{- toYaml .Values.resources.postgres | nindent 12 }}
+          securityContext: {{- include "bf.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql} # its socket
+            - {name: tmp, mountPath: /tmp}
+            - {name: password, mountPath: /etc/batteryflow-database, readOnly: true}
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: password
+          secret:
+            secretName: {{ required "postgres.existingSecret is required" .Values.postgres.existingSecret }}
+            defaultMode: 0440
+            items: [{key: password, path: password}]
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgres.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels: {{- include "bf.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "bf.labels" $ctx | nindent 4 }}
+  ports:
+    - {name: postgres, port: 5432, targetPort: postgres}
+{{- end }}

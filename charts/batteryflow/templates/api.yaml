@@ -34,6 +34,12 @@ spec:
             - {name: PUBLIC_URL, value: {{ .publicUrl | default (printf "https://%s" $.Values.ingress.host) | quote }}}
             {{- end }}
             {{- end }}
+            {{- if .Values.postgres.enabled }}
+            - {name: DATABASE_HOST, value: postgres}
+            - {name: DATABASE_NAME, value: batteryflow}
+            - {name: DATABASE_USER, value: batteryflow}
+            - {name: DATABASE_PASSWORD_FILE, value: /etc/batteryflow-database/password}
+            {{- end }}
           ports:
             - {name: http, containerPort: 8080}
             - {name: metrics, containerPort: 9090}
@@ -50,6 +56,9 @@ spec:
             {{- if .Values.oidc.issuer }}
             - {name: login, mountPath: /etc/batteryflow-login, readOnly: true}
             {{- end }}
+            {{- if .Values.postgres.enabled }}
+            - {name: database, mountPath: /etc/batteryflow-database, readOnly: true}
+            {{- end }}
       volumes:
         - name: sites
           secret:
@@ -63,6 +72,13 @@ spec:
             items:
               - {key: client-secret, path: client-secret}
               - {key: session-key, path: session-key}
+        {{- end }}
+        {{- if .Values.postgres.enabled }}
+        - name: database
+          secret:
+            secretName: {{ required "postgres.existingSecret is required" .Values.postgres.existingSecret }}
+            defaultMode: 0440
+            items: [{key: password, path: password}]
         {{- end }}
 ---
 apiVersion: v1
