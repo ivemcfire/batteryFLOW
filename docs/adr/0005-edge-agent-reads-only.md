@@ -1,6 +1,6 @@
 # 0005: The edge agent can only read Home Assistant
 
-**Status:** accepted, 2026-12-22
+**Status:** accepted, 2026-12-22. Where it says the agent only reads, superseded by 0009, 2026-12-24
 
 **Context.** Home Assistant cannot limit a token to reading: a token that can read a sensor can also
 switch what its user can switch. The agent holds such a token.

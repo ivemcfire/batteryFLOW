@@ -65,11 +65,11 @@ function carW(ts: number) {
 }
 
 /** What the battery takes (above zero) or gives at a moment, given how full it is. */
-function batteryW(ts: number, soc: number, surplus: number, car: number) {
+function batteryW(ts: number, soc: number, surplus: number, car: number, upToSoc: number) {
   const hour = hourOf(ts);
   const taper = Math.max(120, ((100 - soc) / 10) * MAX_BATTERY_W);
   if (hour >= NIGHT_CHARGE.from && hour < NIGHT_CHARGE.to) {
-    return soc < NIGHT_CHARGE.upToSoc ? Math.min(taper, NIGHT_CHARGE_W) : 0;
+    return soc < upToSoc ? Math.min(taper, NIGHT_CHARGE_W) : 0;
   }
   // At night the car is charged from the grid, not out of the battery.
   const wanted = isCheap(hour) ? surplus + car : surplus;
@@ -85,11 +85,11 @@ interface State {
   takenWh: number;
 }
 
-function powersAt(ts: number, soc: number) {
+function powersAt(ts: number, soc: number, upToSoc: number) {
   const pvW = Math.round(solarW(ts));
   const evW = Math.round(carW(ts));
   const loadW = Math.round(houseW(ts)) + evW;
-  const battery = Math.round(batteryW(ts, soc, pvW - loadW, evW));
+  const battery = Math.round(batteryW(ts, soc, pvW - loadW, evW, upToSoc));
   return { pvW, loadW, evW, batteryW: battery + 0, gridW: loadW + battery - pvW };
 }
 
@@ -110,6 +110,17 @@ export class House {
   #days: State[] = [{ soc: 50, warm: 0, takenWh: 0 }];
   #at = EPOCH;
   #state = this.#days[0]!;
+  /** What the night charge was told to go up to, and from when. */
+  #targets: { from: number; soc: number }[] = [];
+
+  /** Changes what the night charge goes up to, from a moment on. What came before stays as it was. */
+  chargeUpTo(from: number, soc: number) {
+    this.#targets.push({ from, soc });
+  }
+
+  #upTo(ts: number) {
+    return this.#targets.findLast((t) => ts >= t.from)?.soc ?? NIGHT_CHARGE.upToSoc;
+  }
 
   #stateAt(ts: number) {
     const step = Math.max(EPOCH, Math.floor(ts / STEP_MS) * STEP_MS);
@@ -120,7 +131,7 @@ export class House {
     }
     while (this.#at < step) {
       const middle = this.#at + STEP_MS / 2;
-      this.#state = advance(this.#state, powersAt(middle, this.#state.soc).batteryW, STEP_MS);
+      this.#state = advance(this.#state, powersAt(middle, this.#state.soc, this.#upTo(middle)).batteryW, STEP_MS);
       this.#at += STEP_MS;
       if ((this.#at - EPOCH) % DAY_MS === 0) this.#days[(this.#at - EPOCH) / DAY_MS] ??= this.#state;
     }
@@ -129,7 +140,7 @@ export class House {
 
   #look(ts: number) {
     const begin = this.#stateAt(ts);
-    const powers = powersAt(ts, begin.soc);
+    const powers = powersAt(ts, begin.soc, this.#upTo(ts));
     const state = advance(begin, powers.batteryW, ts - Math.max(EPOCH, Math.floor(ts / STEP_MS) * STEP_MS));
     return { powers, state, packs: packsAt(ts, state, powers.batteryW) };
   }

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { connect, Reporter, run } from '@batteryflow/reporter';
+import { connect, Reporter, run, runCommands } from '@batteryflow/reporter';
 import { Config } from './config.ts';
+import { commandRunner } from './executor.ts';
 import { HomeAssistant } from './home-assistant.ts';
 import { Site } from './site.ts';
 
@@ -12,6 +13,11 @@ const INTERVAL_MS = 10_000;
 const secret = (file: string) => readFileSync(file, 'utf8').trim();
 
 const config = Config.parse(JSON.parse(readFileSync(CONFIG_FILE, 'utf8')));
-const site = new Site(config, new HomeAssistant(config.homeAssistantUrl, secret(HA_TOKEN_FILE)),
-  () => Math.floor(Date.now() / INTERVAL_MS) * INTERVAL_MS);
-await run(new Reporter(connect(API_URL, secret(SITE_KEY_FILE)), site, Number(HISTORY_DAYS) * 86_400_000), INTERVAL_MS);
+const token = secret(HA_TOKEN_FILE);
+const ha = new HomeAssistant(config.homeAssistantUrl, token);
+const site = new Site(config, ha, () => Math.floor(Date.now() / INTERVAL_MS) * INTERVAL_MS);
+const platform = connect(API_URL, secret(SITE_KEY_FILE));
+// A loop of its own: reporting can be busy for minutes, and a command does not wait that long.
+const commands = commandRunner(config, ha, token, platform);
+if (commands) void runCommands(commands);
+await run(new Reporter(platform, site, Number(HISTORY_DAYS) * 86_400_000), INTERVAL_MS);
