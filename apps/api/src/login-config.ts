@@ -40,7 +40,7 @@ export function loginConfig(env: Record<string, string | undefined>): LoginConfi
   };
 }
 
-function readSecret(name: string, file: string) {
+export function readSecret(name: string, file: string) {
   const value = readFileSync(file, 'utf8').trim();
   if (!value) throw new Error(`the file in ${name} is empty`);
   return value;
