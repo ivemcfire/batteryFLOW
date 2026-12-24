@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VICTORIA_URL: http://localhost:8428
+      TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -33,6 +34,11 @@ jobs:
           value() { yq ".victoriametrics.$1" charts/batteryflow/values.yaml; }
           docker run -d -p 8428:8428 "$(value image)" -retentionPeriod="$(value retention)" -dedup.minScrapeInterval=1ms
           curl -sf --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8428/health
+      # The same for the command store. TCP, because the server that sets the database up listens on a socket only.
+      - name: start PostgreSQL
+        run: |
+          docker run -d --name postgres -p 5432:5432 -e POSTGRES_PASSWORD=ci "$(yq .postgres.image charts/batteryflow/values.yaml)"
+          timeout 60 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -q; do sleep 1; done'
       - run: npm run check
 
   chart:
@@ -51,6 +57,9 @@ jobs:
           login=(--set "oidc.issuer=https://idp.example.com,oidc.clientId=ci,oidc.existingSecret=ci,oidc.egress.cidr=192.0.2.1/32")
           helm lint charts/batteryflow "${args[@]}" "${login[@]}"
           { echo ---; helm template bf charts/batteryflow "${args[@]}" "${login[@]}"; } >> /tmp/rendered.yaml
+          database=(--set "postgres.enabled=true,postgres.existingSecret=ci")
+          helm lint charts/batteryflow "${args[@]}" "${database[@]}"
+          { echo ---; helm template bf charts/batteryflow "${args[@]}" "${database[@]}"; } >> /tmp/rendered.yaml
           slo=(--set "slo.enabled=true,slo.sites[0].tenant=demo,slo.sites[0].site=house")
           helm lint charts/batteryflow "${args[@]}" "${slo[@]}"
           helm template bf charts/batteryflow "${args[@]}" "${slo[@]}" -s templates/slo.yaml > /tmp/slo.yaml

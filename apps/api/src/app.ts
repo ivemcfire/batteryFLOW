@@ -1,9 +1,11 @@
-import { IngestRequest, type Costs, type ForecastDay, type Newest, type Oldest, type Packs, type SiteSummary } from '@batteryflow/contract';
+import { IngestRequest, type ControlState, type Costs, type ForecastDay, type Newest, type Oldest, type Packs, type SiteSummary } from '@batteryflow/contract';
 import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest } from 'fastify';
 import { promisify } from 'node:util';
 import { constants, gzip } from 'node:zlib';
 import { Gauge, Histogram, Registry, collectDefaultMetrics } from '@prometheus-io/client';
 import { z } from 'zod';
+import type { CommandStore } from './commands.ts';
+import { addControls } from './controls.ts';
 import { firstDay, Ledger } from './costs.ts';
 import { addLogin } from './login.ts';
 import type { LoginConfig } from './login-config.ts';
@@ -25,6 +27,7 @@ const CostsQuery = z.object({
 // Per client and minute. An open page asks up to 16 times and a page load 7, and a whole office can share one address.
 const MAX_REQUESTS = 300;
 const MAX_LOGIN_REQUESTS = 20; // signing in takes 2
+const MAX_COMMANDS = 20; // every attempt leaves a row in the database
 
 const HEADERS = {
   'x-content-type-options': 'nosniff',
@@ -37,6 +40,8 @@ const compress = promisify(gzip);
 export interface AppOptions {
   sites: Site[];
   store: Store;
+  /** Left out: no commands are taken. */
+  commands?: CommandStore;
   /**
    * Tenants anyone who reaches this server may read, signed in or not. Never taken from the request.
    * On a public address this must be the demo only.
@@ -48,7 +53,7 @@ export interface AppOptions {
   logger?: boolean;
 }
 
-export function buildApp({ sites, store, publicTenants, login, now = Date.now, logger = false }: AppOptions) {
+export function buildApp({ sites, store, commands, publicTenants, login, now = Date.now, logger = false }: AppOptions) {
   const app = Fastify({
     logger,
     bodyLimit: 1024, // only ingest takes more
@@ -66,12 +71,14 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
 
   const limited = rateLimit(MAX_REQUESTS, now);
   const loginLimited = rateLimit(MAX_LOGIN_REQUESTS, now);
+  const commandLimited = rateLimit(MAX_COMMANDS, now);
   app.addHook('onRequest', async (req, reply) => {
     reply.headers(HEADERS);
     const route = req.routeOptions.url;
     if (route === '/healthz' || route?.startsWith('/api/v1/ingest')) return;
     const login = route === '/api/v1/auth/login' || route === '/api/v1/auth/callback';
-    const wait = (login ? loginLimited : limited)(clientOf(req));
+    const command = route === '/api/v1/sites/:site/commands';
+    const wait = (login ? loginLimited : command ? commandLimited : limited)(clientOf(req));
     if (wait > 0) return reply.code(429).header('retry-after', wait).send({ error: 'too many requests' });
   });
   app.addHook('onSend', async (req, reply, payload) => {
@@ -144,6 +151,7 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
   const forecasts = new Map<Site, ForecastDay[]>(); // sent along with every batch, so memory is enough
 
   const packs = new Map<Site, Packs>(); // the same: only the newest is ever shown
+  const controls = new Map<Site, { ts: number; state: ControlState }>(); // and here
 
   app.get('/api/v1/ingest/newest', { onRequest: onlySites }, async (req): Promise<Newest> => {
     const site = sendingSite(req)!;
@@ -170,6 +178,7 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
     await store.append(site.tenant, site.id, samples);
     const { ts } = samples.at(-1)!;
     if (body.data.packs && ts >= (packs.get(site)?.ts ?? 0)) packs.set(site, { ts, packs: body.data.packs });
+    if (body.data.controls && ts >= (controls.get(site)?.ts ?? 0)) controls.set(site, { ts, state: body.data.controls });
     ledgers.get(site)!.stored(samples[0]!.ts, ts);
     return { accepted: samples.length };
   });
@@ -233,6 +242,10 @@ export function buildApp({ sites, store, publicTenants, login, now = Date.now, l
   app.get<{ Params: { site: string } }>('/api/v1/sites/:site/packs', async (req, reply): Promise<Packs> => {
     const site = readableSite(req);
     return site ? (packs.get(site) ?? { ts: null, packs: [] }) : reply.code(404).send({ error: 'not found' });
+  });
+
+  addControls(app, {
+    sites, commands, states: controls, login, userOf, mayRead, sendingSite, onlySites, maxCommands: MAX_COMMANDS, now,
   });
 
   return { app, registry, routes };

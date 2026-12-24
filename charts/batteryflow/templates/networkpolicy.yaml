@@ -81,6 +81,23 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/name: api}
       ports: [{protocol: TCP, port: 8428}]
+{{- if .Values.postgres.enabled }}
+---
+# Only the API may talk to it. It reaches nothing itself: that is what default-deny leaves it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-to-postgres
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: postgres}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: api}
+      ports: [{protocol: TCP, port: 5432}]
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -95,6 +112,12 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/name: victoriametrics}
       ports: [{protocol: TCP, port: 8428}]
+    {{- if .Values.postgres.enabled }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: postgres}
+      ports: [{protocol: TCP, port: 5432}]
+    {{- end }}
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: kube-system}
