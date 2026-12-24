@@ -1,5 +1,8 @@
 import { z } from 'zod';
+import { ControlState } from './control.ts';
 import type { Flow } from './flow.ts';
+
+export * from './control.ts';
 
 // The one definition of what a site sends and what a client reads.
 // Signs: batteryW > 0 is charging, gridW > 0 is importing.
@@ -60,6 +63,7 @@ export const IngestRequest = z.object({
   samples: z.array(Sample).min(1).max(MAX_BATCH),
   forecast: z.array(ForecastDay).max(14).optional(), // replaces the one held before
   packs: z.array(PackDetails).max(32).optional(), // as of the newest sample sent along
+  controls: ControlState.optional(), // the same
 });
 export type IngestRequest = z.infer<typeof IngestRequest>;
 
