@@ -12,6 +12,20 @@ existingSecret: batteryflow
 # Tenants readable without login. On a public address this must stay the demo only.
 publicTenants: [demo]
 
+# Commands to a site (remote control) are kept in PostgreSQL. Left off, the API takes none and everything else
+# works. Sending also needs `oidc`, the group `batteryflow:<tenant>:control` next to `batteryflow:<tenant>`, and an
+# ID token with an `auth_time` claim.
+postgres:
+  enabled: false
+  image: docker.io/library/postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325 # 17.12-alpine
+  # Secret with one key: `password`. The database takes it when it is first created; changing it later
+  # means changing it inside the database too.
+  existingSecret: ""
+  storage: 1Gi
+  storageClassName: ""
+  # Empty: the same as `nodeSelector` below.
+  nodeSelector: {}
+
 # Sign-in with OpenID Connect. An empty issuer leaves it off. The provider must be told the redirect
 # address <publicUrl>/api/v1/auth/callback, sign ID tokens with a key pair (RS256 or similar), and put a
 # `groups` claim in them: the group `batteryflow:<tenant>` lets its members read that tenant's houses.
@@ -85,6 +99,9 @@ resources:
   victoriametrics:
     requests: {cpu: 25m, memory: 128Mi}
     limits: {memory: 512Mi}
+  postgres:
+    requests: {cpu: 10m, memory: 128Mi}
+    limits: {memory: 256Mi}
   web:
     requests: {cpu: 5m, memory: 16Mi}
     limits: {memory: 64Mi}
