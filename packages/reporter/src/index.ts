@@ -1,4 +1,7 @@
-import { MAX_BATCH, type ForecastDay, type Newest, type Oldest, type PackDetails, type Sample } from '@batteryflow/contract';
+import {
+  MAX_BATCH, PendingCommands, type CommandResult, type ControlState, type ForecastDay, type Newest, type Oldest,
+  type PackDetails, type PendingCommand, type Sample,
+} from '@batteryflow/contract';
 
 const MINUTE = 60_000;
 
@@ -6,7 +9,10 @@ const MINUTE = 60_000;
 export interface Platform {
   newest(): Promise<number | null>;
   oldest(): Promise<number | null>;
-  send(samples: Sample[], forecast?: ForecastDay[], packs?: PackDetails[]): Promise<void>;
+  send(samples: Sample[], forecast?: ForecastDay[], packs?: PackDetails[], controls?: ControlState): Promise<void>;
+  /** The commands waiting for this site. Each is handed out once. */
+  commands(): Promise<PendingCommand[]>;
+  result(id: string, result: CommandResult): Promise<void>;
 }
 
 export interface Source {
@@ -17,6 +23,8 @@ export interface Source {
   forecast?(): ForecastDay[] | undefined;
   /** Details of the packs, as of the last `live`. */
   packs?(): PackDetails[] | undefined;
+  /** What the controls stand at, as of the last `live`, for a site that can be controlled. */
+  controls?(): ControlState | undefined;
 }
 
 /** The stretch the platform is missing before `now`, or null when it is up to date. */
@@ -57,7 +65,7 @@ export class Reporter {
         }
       }
       const live = await this.#source.live();
-      if (live) await this.#send([live], this.#source.packs?.());
+      if (live) await this.#send([live], this.#source.packs?.(), this.#source.controls?.());
       // Nothing to send is not a gap to look for again on every round.
       else if (gap) this.#newest = gap.to;
       return filled;
@@ -67,8 +75,8 @@ export class Reporter {
     }
   }
 
-  async #send(samples: Sample[], packs?: PackDetails[]) {
-    await this.#platform.send(samples, this.#source.forecast?.(), packs);
+  async #send(samples: Sample[], packs?: PackDetails[], controls?: ControlState) {
+    await this.#platform.send(samples, this.#source.forecast?.(), packs, controls);
     this.#newest = samples.at(-1)!.ts;
   }
 }
@@ -82,13 +90,17 @@ export function connect(apiUrl: string, key: string): Platform {
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) throw new Error(`${path} returned ${res.status}: ${await res.text()}`);
-    return res.json();
+    return res.status === 204 ? undefined : res.json();
   };
   return {
     newest: async () => ((await call('/api/v1/ingest/newest')) as Newest).ts,
     oldest: async () => ((await call('/api/v1/ingest/oldest')) as Oldest).ts,
-    send: async (samples, forecast, packs) => {
-      await call('/api/v1/ingest', { method: 'POST', body: JSON.stringify({ samples, forecast, packs }) });
+    send: async (samples, forecast, packs, controls) => {
+      await call('/api/v1/ingest', { method: 'POST', body: JSON.stringify({ samples, forecast, packs, controls }) });
+    },
+    commands: async () => PendingCommands.parse(await call('/api/v1/ingest/commands')).commands,
+    result: async (id, result) => {
+      await call(`/api/v1/ingest/commands/${encodeURIComponent(id)}/result`, { method: 'POST', body: JSON.stringify(result) });
     },
   };
 }
@@ -104,5 +116,60 @@ export async function run(reporter: Reporter, intervalMs: number) {
       console.error('report failed, will retry:', error instanceof Error ? error.message : error);
     }
     await new Promise((resolve) => setTimeout(resolve, intervalMs - (Date.now() % intervalMs)));
+  }
+}
+
+const COMMAND_INTERVAL_MS = 5_000;
+/** How long a result is offered again while the platform does not take it. */
+const DELIVER_FOR_MS = 5 * MINUTE;
+
+/** Takes the waiting commands, has each carried out once, one at a time, and tells the platform how it went. */
+export class CommandRunner {
+  #platform: Pick<Platform, 'commands' | 'result'>;
+  #execute: (command: PendingCommand) => Promise<CommandResult>;
+  #now: () => number;
+  #undelivered: { id: string; result: CommandResult; until: number }[] = [];
+
+  constructor(platform: Pick<Platform, 'commands' | 'result'>, execute: (command: PendingCommand) => Promise<CommandResult>,
+    now: () => number = Date.now) {
+    this.#platform = platform;
+    this.#execute = execute;
+    this.#now = now;
+  }
+
+  async round() {
+    await this.#deliver();
+    for (const command of await this.#platform.commands()) {
+      // An error here leaves it unknown what happened, so it says so and does not run it again.
+      const result = await this.#execute(command)
+        .catch((): CommandResult => ({ outcome: 'failed', reason: 'the site ran into an error', before: null, after: null }));
+      console.log(`command ${command.id}: ${result.outcome}${result.reason ? ` (${result.reason})` : ''}`);
+      this.#undelivered.push({ id: command.id, result, until: this.#now() + DELIVER_FOR_MS });
+      await this.#deliver();
+    }
+  }
+
+  async #deliver() {
+    for (const entry of [...this.#undelivered]) {
+      try {
+        await this.#platform.result(entry.id, entry.result);
+      } catch (error) {
+        console.error('result not delivered:', error instanceof Error ? error.message : error);
+        if (this.#now() < entry.until) continue;
+      }
+      this.#undelivered.splice(this.#undelivered.indexOf(entry), 1);
+    }
+  }
+}
+
+/** Asks for commands for ever, beside `run`, so that neither waits for or stops the other. */
+export async function runCommands(runner: CommandRunner, intervalMs = COMMAND_INTERVAL_MS) {
+  for (;;) {
+    try {
+      await runner.round();
+    } catch (error) {
+      console.error('asking for commands failed, will retry:', error instanceof Error ? error.message : error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
 }

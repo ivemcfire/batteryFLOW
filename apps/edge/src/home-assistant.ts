@@ -12,6 +12,7 @@ export interface Change {
 /**
  * Reads from Home Assistant, and can do nothing else: `get` is the only way out of this file and it only
  * sends GET, while everything that switches or changes something needs POST. Its token could do more.
+ * The few writes there are have a file of their own, `home-assistant-writer.ts`.
  */
 export class HomeAssistant {
   #url: string;

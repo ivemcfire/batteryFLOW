@@ -35,6 +35,21 @@ config:
   #       balancingA: sensor.pack_1_balancing_current
   #       balancingPercent: sensor.pack_1_balancing_duty
   #       heating: binary_sensor.pack_1_heating
+  # Remote control (ADR 0009). Without this block the agent only reads. Each must be a helper of the kind shown,
+  # and `limits` can only narrow what the agent allows by itself: these are its widest.
+  # controls:
+  #   enabled: input_boolean.batteryflow_control # the house switch: nothing is done while it is not on
+  #   chargeFull: input_boolean.charge_full
+  #   chargeFullUntil: input_datetime.charge_full_until
+  #   finishBy: input_datetime.charge_finish_by # a time without a date
+  #   nightTarget: input_number.night_target
+  #   reason: input_text.charge_last_decision
+  #   timeZone: Europe/Berlin
+  #   nightWindow: {from: "22:00", to: "06:00"}
+  #   limits:
+  #     finishBy: {min: "07:00", max: "12:59"}
+  #     nightTarget: {min: 50, max: 90, step: 5}
+  #     commandsPerHour: 10
 
 # Where the pod may connect to, besides DNS. These are network policy egress rules.
 egress: []
