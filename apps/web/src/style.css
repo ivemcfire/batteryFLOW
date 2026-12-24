@@ -214,7 +214,8 @@ summary { cursor: pointer; }
 .actions .primary { border-color: var(--text); background: var(--text); color: var(--surface); }
 .actions :disabled { opacity: 0.45; cursor: default; }
 .actions > :focus-visible, .sheet input:focus-visible { outline: 2px solid var(--house); outline-offset: 2px; }
-.rows button:focus-visible, .rows li:focus-visible { outline: 2px solid var(--house); outline-offset: -2px; border-radius: 8px; }
+.rows button:focus-visible { outline: 2px solid var(--house); outline-offset: -2px; border-radius: 8px; }
+.rows li:focus-visible { outline: 2px solid var(--house); outline-offset: 6px; border-radius: 4px; }
 nav { order: -1; display: flex; gap: 4px; }
 header { order: -2; }
 .bar { order: -1; display: flex; justify-content: space-between; align-items: center; gap: 16px; min-width: 0; }
