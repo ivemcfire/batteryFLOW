@@ -2,12 +2,12 @@ import type { Sample } from '@batteryflow/contract';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { InjectOptions } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { loginConfig, type LoginConfig } from '../src/login-config.ts';
 import { hashKey, type Site } from '../src/sites.ts';
 import { MemoryStore } from '../src/store.ts';
+import { newBrowser } from './browser.ts';
 import { CLIENT, startProvider } from './fake-provider.ts';
 
 const PUBLIC_URL = 'https://batteryflow.example.com';
@@ -46,30 +46,7 @@ async function setup(login: LoginConfig | 'off' = loginConfig(env())!) {
     expect(sent.statusCode).toBe(200);
   }
 
-  /** One browser: keeps its cookies the way a real one does. */
-  const browser = () => {
-    const cookies = new Map<string, string>();
-    const send = async (options: InjectOptions) => {
-      const cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join('; ');
-      const res = await app.inject({ ...options, headers: { ...options.headers, ...(cookie && { cookie }) } });
-      for (const c of res.cookies) if (c.value) cookies.set(c.name, encodeURIComponent(c.value)); else cookies.delete(c.name);
-      return res;
-    };
-    const get = (url: string, headers = {}) => send({ method: 'GET', url, headers });
-    /** Goes to the provider and comes back with the address of the callback, not opened yet. */
-    const authorize = async () => {
-      const start = await get('/api/v1/auth/login');
-      expect(start.statusCode).toBe(302);
-      const back = await fetch((start.headers.location as string).replace(provider.issuer, provider.url), { redirect: 'manual' });
-      expect(back.status).toBe(302);
-      return new URL(back.headers.get('location')!);
-    };
-    const open = (url: URL) => get(url.pathname + url.search);
-    const signIn = async () => open(await authorize());
-    const sites = async () => (await get('/api/v1/sites')).json().map((s: Site) => s.id);
-    const me = async () => (await get('/api/v1/me')).json().user;
-    return { cookies, send, get, authorize, open, signIn, sites, me };
-  };
+  const browser = () => newBrowser(app, provider);
   return { app, store, routes, browser, later: (ms: number) => { ahead += ms; } };
 }
 
@@ -106,8 +83,9 @@ describe('tenant isolation', () => {
   // Every route that does not name a site. A new one has to be added here on purpose, or named in a path and tested below.
   const NOT_PER_SITE = [
     'GET /healthz', 'GET /api/v1/me', 'GET /api/v1/sites', 'GET /api/v1/ingest/newest', 'GET /api/v1/ingest/oldest', 'POST /api/v1/ingest',
-    'GET /api/v1/auth/login', 'GET /api/v1/auth/callback', 'POST /api/v1/auth/logout',
-  ].flatMap((r) => (r.startsWith('GET') ? [r, r.replace('GET', 'HEAD')] : [r]));
+    'GET /api/v1/auth/login', 'GET /api/v1/auth/callback', 'POST /api/v1/auth/logout', 'POST /api/v1/ingest/commands/:id/result',
+  ].flatMap((r) => (r.startsWith('GET') ? [r, r.replace('GET', 'HEAD')] : [r]))
+    .concat('GET /api/v1/ingest/commands'); // without HEAD, which would swallow them
 
   it.each([
     [ALICE, 'house-a', 'house-b'],
@@ -127,7 +105,8 @@ describe('tenant isolation', () => {
       expect(url, `${label} is neither per site nor known`).toContain('/:site');
       const ask = (id: string) =>
         b.send({ method: method as 'GET', url: `${url.replace(':site', id)}?from=${Date.now() - HOUR}&hours=1` });
-      expect((await ask(own)).statusCode, label).toBe(200);
+      // Alice and Bob may read their house, not command it.
+      expect((await ask(own)).statusCode, label).toBe(method === 'POST' ? 403 : 200);
       const [theirs, unknown] = [await ask(other), await ask('no-such-house')];
       expect(theirs.statusCode, label).toBe(404);
       expect(theirs.body, label).toBe(unknown.body);

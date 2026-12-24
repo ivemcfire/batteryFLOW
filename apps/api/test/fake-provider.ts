@@ -18,6 +18,8 @@ export async function startProvider(redirectUri: string, port = 0) {
     url: '',
     forwardedHosts: [] as unknown[],
     person: { sub: 'nobody' } as Person,
+    /** What the last visit to the login page asked for. */
+    asked: new URLSearchParams(),
     /** Claims to get wrong on purpose. */
     override: {} as Record<string, unknown>,
     /** Signs with a key the provider never published. */
@@ -58,6 +60,7 @@ export async function startProvider(redirectUri: string, port = 0) {
       const right = q.get('client_id') === CLIENT.id && q.get('redirect_uri') === redirectUri && q.get('response_type') === 'code'
         && q.get('code_challenge_method') === 'S256' && q.get('state') && q.get('nonce');
       if (!right) return json(400, { error: 'invalid_request' });
+      provider.asked = q;
       const code = randomUUID();
       codes.set(code, q);
       return res.writeHead(302, { location: `${redirectUri}?${new URLSearchParams({ code, state: q.get('state')! })}` }).end();
