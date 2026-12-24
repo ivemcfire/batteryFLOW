@@ -5,6 +5,8 @@ export const ICONS = {
   battery: <path d="M9 1h6v2.5h3V23H6V3.5h3ZM8.2 5.7v15.1h7.6V5.7ZM9.6 16h4.8v3.4H9.6ZM9.6 11.2h4.8v3.4H9.6Z" />,
   ev: <path d="M6 4h12l2.5 7 1.5 1.5V19h-2v2.5h-3.5V19h-9v2.5H4V19H2v-6.5L3.5 11ZM7.5 6.2 5.8 11h12.4l-1.7-4.8ZM4.5 13.7v2.4h3.2v-2.4ZM16.3 13.7v2.4h3.2v-2.4Z" />,
   night: <path d="M20.5 15.2A9 9 0 0 1 8.8 3.5a9 9 0 1 0 11.7 11.7Z" />,
+  clock: <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM10.8 6h2.4v5.4l3.6 2.2-1.2 2-4.8-2.9Z" />,
+  lock: <path d="M12 2a5 5 0 0 0-5 5v3H5v12h14V10h-2V7a5 5 0 0 0-5-5ZM9.4 10V7a2.6 2.6 0 0 1 5.2 0v3Z" />,
   house: <path d="M12 2 1 12h3v10h6v-7h4v7h6V12h3Z" />,
 };
 
