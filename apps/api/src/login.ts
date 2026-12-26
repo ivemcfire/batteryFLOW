@@ -98,7 +98,8 @@ export function addLogin(app: FastifyInstance, login: LoginConfig | undefined, n
       code_challenge_method: 'S256',
       state: attempt.state,
       nonce: attempt.nonce,
-      ...(fresh && { prompt: 'login', max_age: '0' }),
+      // Not 0: Authentik then asks only the first time in a session, and later ones never become fresh.
+      ...(fresh && { prompt: 'login', max_age: '60' }),
     }).href);
   });
 

@@ -180,7 +180,7 @@ describe('a recent sign-in', () => {
     await b.signIn();
     expect(provider.asked.has('prompt') || provider.asked.has('max_age')).toBe(false);
     const res = await b.fresh();
-    expect([provider.asked.get('prompt'), provider.asked.get('max_age')]).toEqual(['login', '0']);
+    expect([provider.asked.get('prompt'), provider.asked.get('max_age')]).toEqual(['login', '60']);
     expect(res.headers.location).toBe('/#controls');
   });
 
