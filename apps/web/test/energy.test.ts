@@ -7,15 +7,15 @@ describe('periods', () => {
   const at = (...date: [number, number, number, number?]) => new Date(...date).getTime();
   const thursday = at(2026, 5, 11, 15);
 
-  it('start at local midnight, and weeks on Monday', () => {
+  it('start at local midnight, and 3 days with the day before yesterday', () => {
     expect(startOf('Today', thursday)).toBe(at(2026, 5, 11));
-    expect(startOf('Week', thursday)).toBe(at(2026, 5, 8));
+    expect(startOf('3 days', thursday)).toBe(at(2026, 5, 9));
     expect(startOf('Month', thursday)).toBe(at(2026, 5, 1));
     expect(startOf('Year', thursday)).toBe(at(2026, 0, 1));
   });
 
-  it('keep a Sunday in the week that began six days earlier', () => {
-    expect(startOf('Week', at(2026, 5, 14, 23))).toBe(at(2026, 5, 8));
+  it('take 3 days across January 1st', () => {
+    expect(startOf('3 days', at(2027, 0, 1, 23))).toBe(at(2026, 11, 30));
   });
 });
 
@@ -23,9 +23,9 @@ describe('periods of a simulated site', () => {
   const DAY = 86_400_000;
   const newYear = new Date(2027, 0, 1, 0, 7).getTime();
 
-  it('are the last 24 hours, 7, 30 and 365 days', () => {
+  it('are the last 24 hours, 3, 30 and 365 days', () => {
     const quarter = new Date(2027, 0, 1).getTime();
-    expect(PERIODS.map((p) => quarter - periodStart(p, newYear, true))).toEqual([DAY, 7 * DAY, 30 * DAY, 365 * DAY]);
+    expect(PERIODS.map((p) => quarter - periodStart(p, newYear, true))).toEqual([DAY, 3 * DAY, 30 * DAY, 365 * DAY]);
   });
 
   it('are the same for everyone within a quarter of an hour', () => {
@@ -39,7 +39,7 @@ describe('periods of a simulated site', () => {
       expect(periodStart(p, newYear, false)).toBe(startOf(p, newYear));
       expect(labelOf(p, false)).toBe(p);
     }
-    expect(PERIODS.map((p) => labelOf(p, true))).toEqual(['Day', 'Week', 'Month', 'Year']);
+    expect(PERIODS.map((p) => labelOf(p, true))).toEqual(['Day', '3 days', 'Month', 'Year']);
   });
 });
 

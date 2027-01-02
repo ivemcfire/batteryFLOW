@@ -43,9 +43,9 @@ invented prices:
 Prices are per kWh. Where the night hours differ by season, there is an entry for each, with its `"months": [1, 2, 3]`.
 The simulator charges its battery in the hours above.
 
-A real house is totalled by the calendar: today, this week, month and year. A site marked `"simulated": true` is there
-to be looked at, so its Day, Week, Month and Year are the last 24 hours and the last 7, 30 and 365 days. The simulator
-sees to it that any 24 hours have some of everything in them.
+A real house is totalled by the calendar: today, today and the two days before, this month and year. A site marked
+`"simulated": true` is there to be looked at, so its Day, 3 days, Month and Year are the last 24 hours and the last 3,
+30 and 365 days. The simulator sees to it that any 24 hours have some of everything in them.
 
 Savings count energy when it is used. What is still in the battery is stock: neither a gain nor a loss.
 
