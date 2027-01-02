@@ -30,7 +30,7 @@ describe('cost card', () => {
 
   it('has a column for each period and five rows, all named for screen readers', () => {
     const html = draw(costs());
-    expect([...html.matchAll(/scope="col">([^<]*)/g)].map((m) => m[1])).toEqual(['Today', 'Week', 'Month', 'Year']);
+    expect([...html.matchAll(/scope="col">([^<]*)/g)].map((m) => m[1])).toEqual(['Today', '3 days', 'Month', 'Year']);
     for (const name of ['From the grid', 'To the grid', 'Saved by solar', 'Saved by charging at night', 'Saved']) expect(html).toContain(`>${name}<`);
     expect(html).toContain('<td>1.0<small>€1.20</small></td>');
     expect(html).toContain('<td>1,400<small>');
@@ -38,7 +38,7 @@ describe('cost card', () => {
   });
 
   it('calls the first period of a simulated site a day, as it is not today', () => {
-    expect([...draw(costs(), true).matchAll(/scope="col">([^<]*)/g)].map((m) => m[1])).toEqual(['Day', 'Week', 'Month', 'Year']);
+    expect([...draw(costs(), true).matchAll(/scope="col">([^<]*)/g)].map((m) => m[1])).toEqual(['Day', '3 days', 'Month', 'Year']);
   });
 
   it('shows energy only without a tariff', () => {
